@@ -1,13 +1,24 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { ChevronDown, Home } from 'lucide-react'
+import { ChevronDown, ChevronsUpDown, Home, Loader2, LogOut } from 'lucide-react'
+import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { createClient } from '@/lib/supabase/client'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { NavSection } from '@/lib/nav-config'
 import { useRole } from '@/lib/role-context'
 
@@ -44,6 +55,24 @@ export function DashboardSidebar({
 }) {
   const pathname = usePathname()
   const role = useRole()
+  const router = useRouter()
+  const [signingOut, setSigningOut] = useState(false)
+
+  // Signs out this browser only ('local'), so the same account stays signed in
+  // on any other device. The device's login_sessions row is left active on
+  // purpose: request-login-approval treats this device as trusted, so signing
+  // back in here doesn't need a fresh approval.
+  async function handleSignOut() {
+    setSigningOut(true)
+    const { error } = await createClient().auth.signOut({ scope: 'local' })
+    if (error) {
+      setSigningOut(false)
+      toast.error(`Couldn't log out: ${error.message}`)
+      return
+    }
+    router.replace('/login')
+    router.refresh()
+  }
 
   return (
     <aside
@@ -102,29 +131,55 @@ export function DashboardSidebar({
       </nav>
 
       <div className="border-t border-sidebar-border p-3">
-        <div className="flex items-center gap-2.5 rounded-xl bg-sidebar-accent p-2.5">
-          <Avatar className="size-9 shrink-0">
-            <AvatarFallback className="bg-primary font-heading text-xs font-bold text-primary-foreground">
-              {initials(fullName)}
-            </AvatarFallback>
-          </Avatar>
-          {!collapsed && (
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-semibold text-sidebar-foreground">
-                {fullName}
-              </span>
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <Badge
-                  variant="secondary"
-                  className="h-4.5 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary"
-                >
-                  {roleLabels[role]}
-                </Badge>
-                {city && <span className="truncate">{city} HQ</span>}
-              </span>
-            </div>
-          )}
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="Account menu"
+            className="flex w-full items-center gap-2.5 rounded-xl bg-sidebar-accent p-2.5 text-left transition-colors hover:bg-sidebar-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:bg-sidebar-accent/70"
+          >
+            <Avatar className="size-9 shrink-0">
+              <AvatarFallback className="bg-primary font-heading text-xs font-bold text-primary-foreground">
+                {initials(fullName)}
+              </AvatarFallback>
+            </Avatar>
+            {!collapsed && (
+              <>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[13px] font-semibold text-sidebar-foreground">
+                    {fullName}
+                  </span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <Badge
+                      variant="secondary"
+                      className="h-4.5 rounded-full bg-primary/15 px-1.5 text-[10px] text-primary"
+                    >
+                      {roleLabels[role]}
+                    </Badge>
+                    {city && <span className="truncate">{city} HQ</span>}
+                  </span>
+                </div>
+                <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+              </>
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side={collapsed ? 'right' : 'top'}
+            align={collapsed ? 'end' : 'start'}
+            sideOffset={8}
+            className="w-56"
+          >
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="flex flex-col gap-0.5">
+                <span className="truncate text-[13px] font-semibold text-foreground">{fullName}</span>
+                <span className="text-[11px] font-normal text-muted-foreground">{roleLabels[role]}</span>
+              </DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" disabled={signingOut} onClick={handleSignOut}>
+              {signingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
+              {signingOut ? 'Logging out…' : 'Log out'}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {!collapsed && (
           <p className="mt-2 px-1 text-center text-[10px] text-muted-foreground/70">Built by Zerobyte Digital</p>
         )}

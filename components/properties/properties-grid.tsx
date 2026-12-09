@@ -15,7 +15,6 @@ import {
   Ruler,
   Search,
   Upload,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/dashboard/page-header'
@@ -31,6 +30,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { PropertyDialog } from '@/components/properties/property-dialog'
+import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
+import { SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
+import { importProperties } from '@/lib/properties/import-properties'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
@@ -64,20 +66,6 @@ function getInitials(name: string) {
 }
 
 type FilterTab = 'all' | PropertyStatus
-
-function parseCsv(text: string): Record<string, string>[] {
-  const lines = text.trim().split(/\r?\n/)
-  if (lines.length < 2) return []
-  const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, '').toLowerCase())
-  return lines.slice(1).map((line) => {
-    const cells = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''))
-    const row: Record<string, string> = {}
-    headers.forEach((h, i) => {
-      row[h] = cells[i] ?? ''
-    })
-    return row
-  })
-}
 
 export function PropertiesGrid({
   initialProperties,
@@ -124,7 +112,7 @@ export function PropertiesGrid({
     }
   }, [router])
   const [importing, setImporting] = useState(false)
-  const [importResult, setImportResult] = useState<string | null>(null)
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { confirm, ConfirmDialog } = useConfirm()
 
@@ -188,74 +176,22 @@ export function PropertiesGrid({
     toast.success('Property deleted')
   }
 
+  // CSV or Excel (.xlsx): title, type, status, address, city, size, bedrooms,
+  // bathrooms, price, project. Headers are matched loosely.
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     setImporting(true)
     setImportResult(null)
-
-    const text = await file.text()
-    const rows = parseCsv(text)
-    const supabase = createClient()
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) {
+    try {
+      setImportResult(await importProperties(file, projects))
+      router.refresh()
+    } catch (err) {
+      setImportResult({ tone: 'error', title: (err as Error).message || 'Import failed.' })
+    } finally {
       setImporting(false)
-      setImportResult('Not signed in.')
-      return
     }
-    const { data: me } = await supabase.from('platform_users').select('id, org_id').eq('auth_user_id', user.id).single()
-    if (!me?.org_id) {
-      setImporting(false)
-      setImportResult('Could not resolve your organization.')
-      return
-    }
-
-    const validTypes = new Set(['apartment', 'villa', 'plot', 'commercial', 'office', 'other'])
-    const validStatuses = new Set(['available', 'on_hold', 'sold', 'rented'])
-    const orgId = me.org_id
-    const ownerId = me.id
-
-    const inserts = rows
-      .filter((r) => r.title)
-      .map((r) => {
-        const type = r.type?.toLowerCase()
-        const status = r.status?.toLowerCase()
-        return {
-          org_id: orgId,
-          owner_id: ownerId,
-          title: r.title,
-          property_type: (validTypes.has(type) ? type : 'other') as Database['public']['Enums']['property_type'],
-          status: (validStatuses.has(status) ? status : 'available') as Database['public']['Enums']['property_status'],
-          address: r.address || null,
-          city: r.city || null,
-          size_sqft: r['size (sqft)'] || r.size_sqft ? Number(r['size (sqft)'] || r.size_sqft) : null,
-          bedrooms: r.bedrooms ? Number(r.bedrooms) : null,
-          bathrooms: r.bathrooms ? Number(r.bathrooms) : null,
-          price: r.price ? Number(r.price) : null,
-        }
-      })
-
-    if (inserts.length === 0) {
-      setImporting(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
-      setImportResult('No valid rows found in CSV.')
-      return
-    }
-
-    const { error } = await supabase.from('properties').insert(inserts)
-
-    setImporting(false)
-    if (fileInputRef.current) fileInputRef.current.value = ''
-
-    if (error) {
-      setImportResult(error.message)
-      return
-    }
-    setImportResult(`Imported ${inserts.length} properties.`)
-    router.refresh()
   }
 
   return (
@@ -267,8 +203,14 @@ export function PropertiesGrid({
           description={`${counts.all} total · ${counts.available} available`}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImportFile} />
-          <Button variant="outline" size="sm" disabled={importing} onClick={() => fileInputRef.current?.click()}>
+          <input ref={fileInputRef} type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={handleImportFile} />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={importing}
+            title="Import properties from a CSV or Excel (.xlsx) file"
+            onClick={() => fileInputRef.current?.click()}
+          >
             {importing ? <Loader2 className="animate-spin" /> : <Upload data-icon="inline-start" />}
             Import
           </Button>
@@ -293,14 +235,7 @@ export function PropertiesGrid({
         property={editingProperty ?? undefined}
       />
 
-      {importResult && (
-        <div className="flex items-center justify-between rounded-lg bg-muted/60 px-3 py-2 text-[13px] text-foreground">
-          {importResult}
-          <button type="button" onClick={() => setImportResult(null)} aria-label="Dismiss">
-            <X className="size-3.5 text-muted-foreground" />
-          </button>
-        </div>
-      )}
+      {importResult && <ImportResultBanner result={importResult} onDismiss={() => setImportResult(null)} />}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">

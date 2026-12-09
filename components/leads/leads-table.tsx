@@ -13,7 +13,6 @@ import {
   Plus,
   Search,
   Upload,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { WhatsAppChatButton } from '@/components/whatsapp/whatsapp-chat-button'
@@ -40,6 +39,9 @@ import { cn } from '@/lib/utils'
 import { sanitizeDigits } from '@/lib/sanitize-number-input'
 import type { Database } from '@/lib/supabase/types'
 import { TransferLeadDialog } from '@/components/leads/transfer-lead-dialog'
+import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
+import { readSpreadsheet, SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
+import { importLeadGrid, leadImportDetails } from '@/lib/leads/import-leads'
 import { useRole } from '@/lib/role-context'
 import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, leadCategoryLabel } from '@/lib/leads/lead-fields'
 
@@ -122,8 +124,8 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
   const [budgetMinFilter, setBudgetMinFilter] = useState('')
   const [cityFilter, setCityFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
-  const [importing, setImporting] = useState(false)
-  const [importResult, setImportResult] = useState<string | null>(null)
+  const [importing, setImporting] = useState<string | null>(null)
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { confirm, ConfirmDialog } = useConfirm()
 
@@ -278,27 +280,56 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
     router.refresh()
   }
 
+  // Accepts CSV/TSV or Excel (.xlsx). The file is read in the browser, checked
+  // with a dry run, confirmed by the user, then imported in chunks.
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
-    setImporting(true)
     setImportResult(null)
+    setImporting('Reading file…')
 
-    const text = await file.text()
-    const supabase = createClient()
-    const { data, error } = await supabase.functions.invoke('import-leads-csv', { body: { csv: text } })
+    try {
+      const grid = await readSpreadsheet(file)
+      if (grid.length === 0) throw new Error('The file has no rows.')
 
-    setImporting(false)
-    if (fileInputRef.current) fileInputRef.current.value = ''
+      setImporting('Checking rows…')
+      const check = await importLeadGrid(grid, { dryRun: true })
+      setImporting(null)
+      if (check.imported === 0) {
+        setImportResult({ tone: 'error', title: 'Nothing to import from this file.', details: leadImportDetails(check) })
+        return
+      }
 
-    if (error || data?.error) {
-      setImportResult(data?.error ?? 'Import failed.')
-      return
+      const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+      const notes = [
+        check.skippedDuplicates > 0 && `${plural(check.skippedDuplicates, 'row')} will be skipped as duplicate numbers (already in the CRM or repeated in the file).`,
+        check.failed > 0 && `${plural(check.failed, 'row')} can't be imported (shown after import).`,
+        check.ignoredColumns.length > 0 && `Columns not used: ${check.ignoredColumns.join(', ')}.`,
+      ].filter(Boolean)
+      const ok = await confirm({
+        title: `Import ${plural(check.imported, 'lead')}?`,
+        description: [`From ${file.name}. New leads are auto-assigned and run your “lead created” automations.`, ...notes].join(' '),
+        confirmLabel: 'Import',
+      })
+      if (!ok) return
+
+      setImporting('Importing…')
+      const result = await importLeadGrid(grid, {
+        onProgress: (done, total) => total > 250 && setImporting(`Importing ${Math.min(done, total)}/${total}…`),
+      })
+      const problems = result.failed + result.skippedDuplicates
+      setImportResult({
+        tone: result.imported === 0 ? 'error' : problems > 0 ? 'warning' : 'success',
+        title: `Imported ${plural(result.imported, 'lead')} of ${result.totalRows}.`,
+        details: leadImportDetails(result),
+      })
+      router.refresh()
+    } catch (err) {
+      setImportResult({ tone: 'error', title: (err as Error).message || 'Import failed.' })
+    } finally {
+      setImporting(null)
     }
-    const ignored = data.ignored_columns as string[] | undefined
-    const ignoredNote = ignored && ignored.length > 0 ? ` (ignored column${ignored.length === 1 ? '' : 's'}: ${ignored.join(', ')})` : ''
-    setImportResult(`Imported ${data.inserted}/${data.total_rows} leads.${ignoredNote}`)
-    router.refresh()
   }
 
   return (
@@ -310,10 +341,16 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
           description={`${counts.all} total · ${newToday} new today · ${counts.hot} hot leads waiting`}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImportFile} />
-          <Button variant="outline" size="sm" disabled={importing} onClick={() => fileInputRef.current?.click()}>
+          <input ref={fileInputRef} type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={handleImportFile} />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!!importing}
+            title="Import leads from a CSV or Excel (.xlsx) file"
+            onClick={() => fileInputRef.current?.click()}
+          >
             {importing ? <Loader2 className="animate-spin" /> : <Upload data-icon="inline-start" />}
-            Import
+            {importing ?? 'Import'}
           </Button>
           <CreateLeadDialog
             trigger={
@@ -326,14 +363,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
         </div>
       </div>
 
-      {importResult && (
-        <div className="flex items-center justify-between rounded-lg bg-muted/60 px-3 py-2 text-[13px] text-foreground">
-          {importResult}
-          <button type="button" onClick={() => setImportResult(null)} aria-label="Dismiss">
-            <X className="size-3.5 text-muted-foreground" />
-          </button>
-        </div>
-      )}
+      {importResult && <ImportResultBanner result={importResult} onDismiss={() => setImportResult(null)} />}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">

@@ -7,6 +7,7 @@ import { currentMember, existingPhoneKeys, insertWithRowErrors } from '@/lib/imp
 import { phoneKey, pick, readSpreadsheet, toRecords } from '@/lib/import/spreadsheet'
 
 const NAME_COLUMNS = ['name', 'full name', 'member', 'member name', 'customer', 'customer name', 'client name', 'client']
+const PHONE_COLUMNS = ['phone', 'mobile', 'phone number', 'phone no', 'mobile no', 'mobile number', 'contact', 'contact no', 'contact number', 'whatsapp']
 
 /** Reads a CSV/Excel file of members and inserts the new ones. */
 export async function importMembers(file: File): Promise<ImportResult> {
@@ -16,9 +17,15 @@ export async function importMembers(file: File): Promise<ImportResult> {
   }
   if (table.records.length === 0) throw new Error('The file has headers but no rows.')
 
+  const phoneOf = (r: Record<string, string>) => pick(r, ...PHONE_COLUMNS)
   const supabase = createClient()
   const me = await currentMember(supabase)
-  const seen = await existingPhoneKeys(supabase, 'customers')
+  // Org-wide, members only: a number that belongs to a lead may still become a member.
+  const seen = await existingPhoneKeys(
+    supabase,
+    table.records.map(({ data }) => phoneOf(data)),
+    'customers',
+  )
 
   const details: string[] = []
   let duplicates = 0
@@ -29,7 +36,7 @@ export async function importMembers(file: File): Promise<ImportResult> {
       details.push(`Row ${rowNumber}: name is empty`)
       return
     }
-    const phone = pick(r, 'phone', 'mobile', 'phone number', 'phone no', 'mobile no', 'mobile number', 'contact', 'contact no', 'contact number', 'whatsapp')
+    const phone = phoneOf(r)
     const k = phoneKey(phone)
     if (k.length === 10 && seen.has(k)) {
       duplicates++

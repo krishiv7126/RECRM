@@ -2606,6 +2606,10 @@ export type Database = {
         }
         Returns: string
       }
+      fn_existing_phone_keys: {
+        Args: { p_phones: string[]; p_scope?: string }
+        Returns: string[]
+      }
       fn_generate_due_reminders: { Args: never; Returns: undefined }
       fn_global_search: {
         Args: { p_limit?: number; p_query: string }

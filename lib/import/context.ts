@@ -16,17 +16,20 @@ export async function currentMember(supabase: Client) {
   return { id: me.id, orgId: me.org_id }
 }
 
-/** Every phone key in a table the user can see. Pages past PostgREST's 1,000-row cap. */
-export async function existingPhoneKeys(supabase: Client, table: 'customers' | 'leads') {
+/**
+ * Which of `phones` already exist anywhere in the user's organisation, as
+ * last-10-digit keys. Uses fn_existing_phone_keys, which checks the whole org
+ * regardless of the user's role (a plain select would only see their own
+ * records) but only answers about the numbers passed in.
+ * scope 'customers' checks members only; 'all' checks leads and members.
+ */
+export async function existingPhoneKeys(supabase: Client, phones: string[], scope: 'all' | 'customers') {
   const keys = new Set<string>()
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from(table).select('phone').not('phone', 'is', null).range(from, from + 999)
+  const wanted = Array.from(new Set(phones.map(phoneKey).filter((k) => k.length === 10)))
+  for (let i = 0; i < wanted.length; i += 1000) {
+    const { data, error } = await supabase.rpc('fn_existing_phone_keys', { p_phones: wanted.slice(i, i + 1000), p_scope: scope })
     if (error) throw new Error(error.message)
-    for (const r of data ?? []) {
-      const k = phoneKey(r.phone)
-      if (k.length === 10) keys.add(k)
-    }
-    if (!data || data.length < 1000) break
+    for (const k of data ?? []) keys.add(k)
   }
   return keys
 }

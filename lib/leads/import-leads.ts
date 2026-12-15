@@ -2,7 +2,46 @@
 
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/client'
-import { isBlankRow } from '@/lib/import/spreadsheet'
+import { isBlankRow, normalizeHeader } from '@/lib/import/spreadsheet'
+import { prepareEmailColumn, preparePhoneColumn, type PhoneColumnInfo } from '@/lib/import/phone-column'
+
+// Same name headers the import-leads-csv function uses to find the header row.
+const FULL_NAME_HEADERS = ['full name', 'name', 'fullname', 'lead name', 'lead', 'customer name', 'client name', 'contact name',
+  'customer', 'client', 'member name', 'person name', 'buyer name', 'applicant name', 'prospect name']
+const FIRST_NAME_HEADERS = ['first name', 'firstname', 'given name']
+const MIDDLE_NAME_HEADERS = ['middle name', 'middlename', 'additional name']
+const LAST_NAME_HEADERS = ['last name', 'lastname', 'surname', 'family name']
+
+/**
+ * Fixes up a sheet before it goes to the import function: finds the lead's
+ * phone column whatever it is called (see preparePhoneColumn) and, for
+ * contact exports split into First/Middle/Last name, adds a full-name column
+ * so the middle name isn't dropped. Edits `grid` in place.
+ */
+export function prepareLeadGrid(grid: string[][]): { headerIndex: number; phone: PhoneColumnInfo } | null {
+  const nameHeaders = new Set([...FULL_NAME_HEADERS, ...FIRST_NAME_HEADERS])
+  const headerIndex = grid.slice(0, 15).findIndex((r) => r.some((c) => nameHeaders.has(normalizeHeader(c))))
+  if (headerIndex < 0) return null
+  const header = grid[headerIndex]
+  const names = header.map(normalizeHeader)
+
+  const colOf = (list: string[]) => names.findIndex((h) => list.includes(h))
+  const middle = colOf(MIDDLE_NAME_HEADERS)
+  if (colOf(FULL_NAME_HEADERS) < 0 && middle >= 0) {
+    const parts = [colOf(FIRST_NAME_HEADERS), middle, colOf(LAST_NAME_HEADERS)].filter((c) => c >= 0)
+    const at = header.length
+    header[at] = 'Full Name'
+    for (let i = headerIndex + 1; i < grid.length; i++) {
+      const row = grid[i]
+      if (isBlankRow(row)) continue
+      while (row.length < at) row.push('')
+      row[at] = parts.map((c) => row[c] ?? '').filter(Boolean).join(' ')
+    }
+  }
+
+  prepareEmailColumn(grid, headerIndex)
+  return { headerIndex, phone: preparePhoneColumn(grid, headerIndex) }
+}
 
 export interface LeadImportSummary {
   totalRows: number

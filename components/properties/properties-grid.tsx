@@ -32,6 +32,7 @@ import {
 import { PropertyDialog } from '@/components/properties/property-dialog'
 import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
 import { SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
+import { ImportTemplateButton } from '@/components/import/import-template-button'
 import { importProperties } from '@/lib/properties/import-properties'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { createClient } from '@/lib/supabase/client'
@@ -203,6 +204,7 @@ export function PropertiesGrid({
           description={`${counts.all} total · ${counts.available} available`}
         />
         <div className="flex shrink-0 items-center gap-2">
+          <ImportTemplateButton template="properties" />
           <input ref={fileInputRef} type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={handleImportFile} />
           <Button
             variant="outline"

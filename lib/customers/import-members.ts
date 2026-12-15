@@ -4,14 +4,20 @@ import type { ImportResult } from '@/components/import/import-result-banner'
 import { createClient } from '@/lib/supabase/client'
 import type { Database } from '@/lib/supabase/types'
 import { currentMember, existingPhoneKeys, insertWithRowErrors } from '@/lib/import/context'
-import { phoneKey, pick, readSpreadsheet, toRecords } from '@/lib/import/spreadsheet'
+import { findHeaderRow, phoneKey, pick, readSpreadsheet, toRecords } from '@/lib/import/spreadsheet'
+import { phoneColumnNotes, prepareEmailColumn, preparePhoneColumn } from '@/lib/import/phone-column'
 
 const NAME_COLUMNS = ['name', 'full name', 'member', 'member name', 'customer', 'customer name', 'client name', 'client']
 const PHONE_COLUMNS = ['phone', 'mobile', 'phone number', 'phone no', 'mobile no', 'mobile number', 'contact', 'contact no', 'contact number', 'whatsapp']
 
 /** Reads a CSV/Excel file of members and inserts the new ones. */
 export async function importMembers(file: File): Promise<ImportResult> {
-  const table = toRecords(await readSpreadsheet(file), NAME_COLUMNS)
+  const grid = await readSpreadsheet(file)
+  // Finds the phone column whatever it's called ("Phone 1 - Value", "Mobile Phone"...) and renames it "Phone".
+  const headerIndex = findHeaderRow(grid, NAME_COLUMNS)
+  if (headerIndex >= 0) prepareEmailColumn(grid, headerIndex)
+  const phoneInfo = headerIndex >= 0 ? preparePhoneColumn(grid, headerIndex) : null
+  const table = toRecords(grid, NAME_COLUMNS)
   if (!table) {
     throw new Error('Couldn\'t find a name column. Add a column called "Name" (or "Member Name", "Customer Name").')
   }
@@ -64,9 +70,10 @@ export async function importMembers(file: File): Promise<ImportResult> {
 
   const { inserted, errors } = await insertWithRowErrors((batch) => supabase.from('customers').insert(batch), rows)
   const skipped = table.records.length - inserted
+  const phoneNotes = phoneInfo ? phoneColumnNotes(phoneInfo, table.records.length, 'members') : []
   return {
-    tone: inserted === 0 ? 'error' : skipped > 0 ? 'warning' : 'success',
+    tone: inserted === 0 ? 'error' : skipped > 0 || phoneNotes.length > 0 ? 'warning' : 'success',
     title: `Imported ${inserted} member${inserted === 1 ? '' : 's'} of ${table.records.length}${duplicates ? ` · ${duplicates} already in the CRM` : ''}.`,
-    details: [...errors, ...details],
+    details: [...phoneNotes, ...errors, ...details],
   }
 }

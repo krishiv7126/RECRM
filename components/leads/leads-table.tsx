@@ -41,7 +41,9 @@ import type { Database } from '@/lib/supabase/types'
 import { TransferLeadDialog } from '@/components/leads/transfer-lead-dialog'
 import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
 import { readSpreadsheet, SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
-import { importLeadGrid, leadImportDetails } from '@/lib/leads/import-leads'
+import { importLeadGrid, leadImportDetails, prepareLeadGrid } from '@/lib/leads/import-leads'
+import { phoneColumnNotes } from '@/lib/import/phone-column'
+import { ImportTemplateButton } from '@/components/import/import-template-button'
 import { useRole } from '@/lib/role-context'
 import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, leadCategoryLabel } from '@/lib/leads/lead-fields'
 
@@ -293,24 +295,33 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
       const grid = await readSpreadsheet(file)
       if (grid.length === 0) throw new Error('The file has no rows.')
 
+      // Finds the phone column whatever it's called (contact exports use
+      // "Phone 1 - Value", "Mobile Phone"...) before the function sees the file.
+      const prepared = prepareLeadGrid(grid)
+
       setImporting('Checking rows…')
       const check = await importLeadGrid(grid, { dryRun: true })
       setImporting(null)
+      const phoneNotes = prepared ? phoneColumnNotes(prepared.phone, check.totalRows, 'leads') : []
       if (check.imported === 0) {
-        setImportResult({ tone: 'error', title: 'Nothing to import from this file.', details: leadImportDetails(check) })
+        setImportResult({ tone: 'error', title: 'Nothing to import from this file.', details: [...phoneNotes, ...leadImportDetails(check)] })
         return
       }
 
       const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+      const noPhones = !!prepared && (!prepared.phone.header || prepared.phone.missingRows.length + prepared.phone.exponentRows.length >= check.totalRows)
       const notes = [
+        ...phoneNotes,
+        prepared?.phone.header && !noPhones && `Phone numbers are read from the “${prepared.phone.header}” column.`,
         check.skippedDuplicates > 0 && `${plural(check.skippedDuplicates, 'row')} will be skipped as duplicate numbers (already in the CRM or repeated in the file).`,
         check.failed > 0 && `${plural(check.failed, 'row')} can't be imported (shown after import).`,
         check.ignoredColumns.length > 0 && `Columns not used: ${check.ignoredColumns.join(', ')}.`,
       ].filter(Boolean)
       const ok = await confirm({
-        title: `Import ${plural(check.imported, 'lead')}?`,
+        title: noPhones ? `Import ${plural(check.imported, 'lead')} without phone numbers?` : `Import ${plural(check.imported, 'lead')}?`,
         description: [`From ${file.name}. New leads are auto-assigned and run your “lead created” automations.`, ...notes].join(' '),
-        confirmLabel: 'Import',
+        confirmLabel: noPhones ? 'Import without numbers' : 'Import',
+        destructive: noPhones,
       })
       if (!ok) return
 
@@ -318,11 +329,11 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
       const result = await importLeadGrid(grid, {
         onProgress: (done, total) => total > 250 && setImporting(`Importing ${Math.min(done, total)}/${total}…`),
       })
-      const problems = result.failed + result.skippedDuplicates
+      const problems = result.failed + result.skippedDuplicates + phoneNotes.length
       setImportResult({
         tone: result.imported === 0 ? 'error' : problems > 0 ? 'warning' : 'success',
         title: `Imported ${plural(result.imported, 'lead')} of ${result.totalRows}.`,
-        details: leadImportDetails(result),
+        details: [...phoneNotes, ...leadImportDetails(result)],
       })
       router.refresh()
     } catch (err) {
@@ -341,6 +352,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
           description={`${counts.all} total · ${newToday} new today · ${counts.hot} hot leads waiting`}
         />
         <div className="flex shrink-0 items-center gap-2">
+          <ImportTemplateButton template="leads" />
           <input ref={fileInputRef} type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={handleImportFile} />
           <Button
             variant="outline"

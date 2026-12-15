@@ -32,6 +32,7 @@ import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
 import { SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
+import { ImportTemplateButton } from '@/components/import/import-template-button'
 import { importMembers } from '@/lib/customers/import-members'
 
 interface CustomerRow {
@@ -181,6 +182,7 @@ export function CustomersTable({ initialCustomers }: { initialCustomers: Custome
           description={`${customers.length} total members · ${convertedThisMonth} added this month`}
         />
         <div className="flex shrink-0 items-center gap-2">
+          <ImportTemplateButton template="members" />
           <input ref={fileInputRef} type="file" accept={SPREADSHEET_ACCEPT} className="hidden" onChange={handleImportFile} />
           <Button
             variant="outline"

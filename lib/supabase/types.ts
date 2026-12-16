@@ -1555,6 +1555,7 @@ export type Database = {
           phone: string | null
           role: Database["public"]["Enums"]["user_role"]
           updated_at: string
+          whats_new_seen: string | null
           username: string
         }
         Insert: {
@@ -1574,6 +1575,7 @@ export type Database = {
           phone?: string | null
           role: Database["public"]["Enums"]["user_role"]
           updated_at?: string
+          whats_new_seen?: string | null
           username: string
         }
         Update: {
@@ -1593,6 +1595,7 @@ export type Database = {
           phone?: string | null
           role?: Database["public"]["Enums"]["user_role"]
           updated_at?: string
+          whats_new_seen?: string | null
           username?: string
         }
         Relationships: [

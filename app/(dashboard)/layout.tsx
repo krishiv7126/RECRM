@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
 import { DashboardShell } from '@/components/dashboard/shell'
 import { OnboardingTour } from '@/components/onboarding/onboarding-tour'
+import { WhatsNewDialog } from '@/components/dashboard/whats-new-dialog'
+import { LATEST_WHATS_NEW } from '@/lib/whats-new'
 import { RoleProvider } from '@/lib/role-context'
 import { getCurrentAuthUser, getCurrentProfile } from '@/lib/supabase/current-user'
 import type { UserRole } from '@/lib/types'
@@ -20,6 +22,9 @@ export default async function DashboardGroupLayout({ children }: { children: Rea
   // First run only: once the tour is finished or skipped the timestamp is set
   // on platform_users, so it never shows again — on any device.
   const showTour = Boolean(me && !me.onboarding_completed_at)
+  // Once per update (lib/whats-new.ts): shown until the user closes the
+  // newest entry. New users get the tour instead, which marks it seen.
+  const whatsNew = !showTour && me && LATEST_WHATS_NEW && me.whats_new_seen !== LATEST_WHATS_NEW.id ? LATEST_WHATS_NEW : null
 
   return (
     <RoleProvider role={role}>
@@ -27,6 +32,7 @@ export default async function DashboardGroupLayout({ children }: { children: Rea
         {children}
       </DashboardShell>
       {showTour && me && <OnboardingTour role={role} platformUserId={me.id} />}
+      {whatsNew && me && <WhatsNewDialog entry={whatsNew} platformUserId={me.id} />}
     </RoleProvider>
   )
 }

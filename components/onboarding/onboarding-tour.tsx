@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { AIOrb, AuroraField } from '@/components/ai/ai-motion'
 import { createClient } from '@/lib/supabase/client'
 import type { Role } from '@/lib/nav-config'
+import { LATEST_WHATS_NEW } from '@/lib/whats-new'
 
 interface TourStep {
   icon: LucideIcon
@@ -102,7 +103,8 @@ export function OnboardingTour({ role, platformUserId }: { role: Role; platformU
     const supabase = createClient()
     await supabase
       .from('platform_users')
-      .update({ onboarding_completed_at: new Date().toISOString() })
+      // A new user has nothing "new" to catch up on, so skip the current What's new popup.
+      .update({ onboarding_completed_at: new Date().toISOString(), whats_new_seen: LATEST_WHATS_NEW?.id ?? null })
       .eq('id', platformUserId)
   }
 

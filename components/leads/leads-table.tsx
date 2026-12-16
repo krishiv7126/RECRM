@@ -315,7 +315,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
         prepared?.phone.header && !noPhones && `Phone numbers are read from the “${prepared.phone.header}” column.`,
         check.skippedDuplicates > 0 && `${plural(check.skippedDuplicates, 'row')} will be skipped as duplicate numbers (already in the CRM or repeated in the file).`,
         check.failed > 0 && `${plural(check.failed, 'row')} can't be imported (shown after import).`,
-        check.ignoredColumns.length > 0 && `Columns not used: ${check.ignoredColumns.join(', ')}.`,
+        check.extraColumns.length > 0 && `These columns are saved on each lead under Imported details: ${check.extraColumns.join(', ')}.`,
       ].filter(Boolean)
       const ok = await confirm({
         title: noPhones ? `Import ${plural(check.imported, 'lead')} without phone numbers?` : `Import ${plural(check.imported, 'lead')}?`,

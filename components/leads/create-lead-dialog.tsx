@@ -25,6 +25,7 @@ import { CP_SOURCE, LEAD_SOURCES, REFERRAL_SOURCE } from '@/lib/leads/cp-source'
 import { ChannelPartnerField, EMPTY_CP, validateChannelPartner, type ChannelPartner } from '@/components/leads/channel-partner-field'
 import { ReferenceField, validateReference, type ReferenceValue } from '@/components/leads/reference-field'
 import { LEAD_CATEGORIES } from '@/lib/leads/lead-fields'
+import { saveLeadFollowUp, validateFollowUpTime } from '@/lib/leads/lead-follow-up'
 import { toast } from 'sonner'
 
 export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
@@ -44,6 +45,7 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
   const [category, setCategory] = useState('')
   const [city, setCity] = useState('')
   const [notes, setNotes] = useState('')
+  const [followUpAt, setFollowUpAt] = useState('')
   const [scheduleVisit, setScheduleVisit] = useState(false)
   const [visitPropertyId, setVisitPropertyId] = useState('')
   const [visitAt, setVisitAt] = useState('')
@@ -73,6 +75,7 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
     setCategory('')
     setCity('')
     setNotes('')
+    setFollowUpAt('')
     setScheduleVisit(false)
     setVisitPropertyId('')
     setVisitAt('')
@@ -97,6 +100,11 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
     }
     if (scheduleVisit && !visitAt) {
       setError('Pick a date and time for the site visit.')
+      return
+    }
+    const followUpError = followUpAt ? validateFollowUpTime(followUpAt) : null
+    if (followUpError) {
+      setError(followUpError)
       return
     }
     if (checkingPhone) {
@@ -153,7 +161,7 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
         notes: notes.trim() || null,
         ...(scheduleVisit ? { stage: 'site_visit' as const } : {}),
       })
-      .select('id')
+      .select('id, owner_id')
       .single()
 
     if (insertErr) {
@@ -174,8 +182,23 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
       if (visitErr) toast.error(`Lead created, but the site visit couldn't be scheduled: ${visitErr.message}`)
     }
 
+    let followUpSet = false
+    if (followUpAt && inserted?.id) {
+      const followUpErr = await saveLeadFollowUp({
+        leadId: inserted.id,
+        orgId: me.org_id,
+        ownerId: inserted.owner_id ?? me.id,
+        dueAt: followUpAt,
+        notes,
+      })
+      if (followUpErr) toast.error(`Lead created, but the follow-up couldn't be set: ${followUpErr}`)
+      else followUpSet = true
+    }
+
     setSubmitting(false)
-    toast.success(scheduleVisit ? 'Lead created and site visit scheduled' : 'Lead created')
+    toast.success(
+      ['Lead created', scheduleVisit && 'site visit scheduled', followUpSet && 'follow-up set'].filter(Boolean).join(', '),
+    )
     setOpen(false)
     resetForm()
     router.refresh()
@@ -346,6 +369,19 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
               Remarks
             </label>
             <Textarea id="lead_notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="lead_follow_up_at" className="text-sm font-medium text-foreground">
+              Follow-up date &amp; time
+            </label>
+            <Input
+              id="lead_follow_up_at"
+              type="datetime-local"
+              value={followUpAt}
+              onChange={(e) => setFollowUpAt(e.target.value)}
+            />
+            <p className="text-[12px] text-muted-foreground">Adds a call follow-up for this lead on the Follow-ups page.</p>
           </div>
 
           {error && (

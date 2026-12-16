@@ -1055,6 +1055,7 @@ export type Database = {
           cp_phone: string | null
           created_at: string
           email: string | null
+          extra_fields: Json | null
           full_name: string
           id: string
           interested_property_id: string | null
@@ -1084,6 +1085,7 @@ export type Database = {
           cp_phone?: string | null
           created_at?: string
           email?: string | null
+          extra_fields?: Json | null
           full_name: string
           id?: string
           interested_property_id?: string | null
@@ -1113,6 +1115,7 @@ export type Database = {
           cp_phone?: string | null
           created_at?: string
           email?: string | null
+          extra_fields?: Json | null
           full_name?: string
           id?: string
           interested_property_id?: string | null

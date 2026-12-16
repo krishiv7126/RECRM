@@ -26,10 +26,25 @@ import { useDuplicatePhoneCheck } from '@/lib/leads/use-duplicate-phone-check'
 import { TransferLeadDialog } from '@/components/leads/transfer-lead-dialog'
 import { useRole } from '@/lib/role-context'
 import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, SELECTABLE_LEAD_STAGES } from '@/lib/leads/lead-fields'
+import { saveLeadFollowUp, toDatetimeLocal, validateFollowUpTime } from '@/lib/leads/lead-follow-up'
 
 const stages = SELECTABLE_LEAD_STAGES
 
-export function LeadDetail({ lead }: { lead: LeadWithOwner }) {
+/** Columns kept from an imported sheet that have no lead field of their own. */
+function extraFieldEntries(value: unknown): [string, string][] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+    .map(([k, v]) => [k, String(v)])
+}
+
+export function LeadDetail({
+  lead,
+  nextFollowUp,
+}: {
+  lead: LeadWithOwner
+  nextFollowUp?: { id: string; due_at: string } | null
+}) {
   const router = useRouter()
   const [fullName, setFullName] = useState(lead.full_name)
   const [phone, setPhone] = useState(lead.phone ?? '')
@@ -47,6 +62,9 @@ export function LeadDetail({ lead }: { lead: LeadWithOwner }) {
     firm: lead.cp_firm ?? '',
   })
   const [notes, setNotes] = useState(lead.notes ?? '')
+  const savedFollowUpAt = toDatetimeLocal(nextFollowUp?.due_at)
+  const [followUpAt, setFollowUpAt] = useState(savedFollowUpAt)
+  const extraFields = extraFieldEntries(lead.extra_fields)
 
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -89,6 +107,12 @@ export function LeadDetail({ lead }: { lead: LeadWithOwner }) {
       setError(detailsError)
       return
     }
+    const followUpChanged = !!followUpAt && followUpAt !== savedFollowUpAt
+    const followUpError = followUpChanged ? validateFollowUpTime(followUpAt) : null
+    if (followUpError) {
+      setError(followUpError)
+      return
+    }
     if (duplicateMatch) {
       setError(`This number already belongs to ${duplicateMatch.full_name}. Use a different number or open the existing record.`)
       return
@@ -118,14 +142,32 @@ export function LeadDetail({ lead }: { lead: LeadWithOwner }) {
         notes: notes.trim() || null,
       })
       .eq('id', lead.id)
-    setSaving(false)
     if (updateErr) {
+      setSaving(false)
       setError(updateErr.message)
       toast.error(updateErr.message)
       return
     }
+    let followUpErr: string | null = null
+    if (followUpChanged) {
+      followUpErr = await saveLeadFollowUp({
+        leadId: lead.id,
+        orgId: lead.org_id,
+        ownerId: lead.owner_id,
+        dueAt: followUpAt,
+        existingId: nextFollowUp?.id,
+        notes,
+      })
+    }
+    setSaving(false)
+    if (followUpErr) {
+      setError(`Lead saved, but the follow-up couldn't be set: ${followUpErr}`)
+      toast.error(`Follow-up not set: ${followUpErr}`)
+      router.refresh()
+      return
+    }
     setSaved(true)
-    toast.success('Lead updated')
+    toast.success(followUpChanged ? 'Lead updated and follow-up set' : 'Lead updated')
     router.refresh()
     setTimeout(() => setSaved(false), 2000)
   }
@@ -317,6 +359,38 @@ export function LeadDetail({ lead }: { lead: LeadWithOwner }) {
             <label className="text-sm font-medium text-foreground">Remarks</label>
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
+
+          <div className="flex flex-col gap-1.5 sm:max-w-xs">
+            <label htmlFor="lead_follow_up_at" className="text-sm font-medium text-foreground">
+              Follow-up date &amp; time
+            </label>
+            <Input
+              id="lead_follow_up_at"
+              type="datetime-local"
+              value={followUpAt}
+              onChange={(e) => setFollowUpAt(e.target.value)}
+            />
+            <p className="text-[12px] text-muted-foreground">
+              {nextFollowUp ? 'Changing this moves the open follow-up.' : 'Saving adds a call follow-up for this lead.'}{' '}
+              <Link href="/follow-ups" className="underline hover:text-foreground">
+                Follow-ups
+              </Link>
+            </p>
+          </div>
+
+          {extraFields.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
+              <p className="text-sm font-medium text-foreground">Imported details</p>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                {extraFields.map(([label, value]) => (
+                  <div key={label} className="flex min-w-0 flex-col">
+                    <dt className="text-[12px] text-muted-foreground">{label}</dt>
+                    <dd className="whitespace-pre-wrap break-words text-sm text-foreground">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
 
           {error && <p className="text-[13px] text-destructive">{error}</p>}
 

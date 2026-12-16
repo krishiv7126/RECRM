@@ -27,4 +27,18 @@ export async function getLeadById(id: string) {
   return data
 }
 
+/** The lead's next open follow-up (pending or missed), if any. */
+export async function getLeadNextFollowUp(leadId: string) {
+  const supabase = await createClient()
+  const { data } = await supabase
+    .from('follow_ups')
+    .select('id, due_at')
+    .eq('lead_id', leadId)
+    .in('status', ['pending', 'missed'])
+    .order('due_at', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  return data
+}
+
 export type LeadWithOwner = NonNullable<Awaited<ReturnType<typeof getLeadById>>>

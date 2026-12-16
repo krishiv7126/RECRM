@@ -39,8 +39,28 @@ export function prepareLeadGrid(grid: string[][]): { headerIndex: number; phone:
     }
   }
 
+  // Phone/email cleanup keeps only the first number or address of a cell
+  // ("98… ::: 97…"). Keep the cell as written in its own column so the import
+  // saves it with the lead's other details instead of dropping the rest.
+  const before = grid.map((row) => [...row])
   prepareEmailColumn(grid, headerIndex)
-  return { headerIndex, phone: preparePhoneColumn(grid, headerIndex) }
+  const phone = preparePhoneColumn(grid, headerIndex)
+  const width = header.length
+  for (let col = 0; col < width; col++) {
+    const changed = (i: number) => (before[i][col] ?? '') !== (grid[i][col] ?? '') && !!before[i][col]
+    let any = false
+    for (let i = headerIndex + 1; i < grid.length; i++) if (changed(i)) any = true
+    if (!any) continue
+    const at = header.length
+    header[at] = `${before[headerIndex][col] || header[col]} (as in file)`
+    for (let i = headerIndex + 1; i < grid.length; i++) {
+      const row = grid[i]
+      if (isBlankRow(row)) continue
+      while (row.length < at) row.push('')
+      row[at] = changed(i) ? before[i][col] : ''
+    }
+  }
+  return { headerIndex, phone }
 }
 
 export interface LeadImportSummary {
@@ -49,7 +69,8 @@ export interface LeadImportSummary {
   imported: number
   skippedDuplicates: number
   failed: number
-  ignoredColumns: string[]
+  /** File columns with no lead field of their own, saved on each lead as extra details. */
+  extraColumns: string[]
   errors: { row: number; name: string; message: string }[]
   duplicates: { row: number; name: string; phone: string }[]
 }
@@ -61,7 +82,7 @@ interface FunctionResult {
   ready: number
   skipped_duplicates: number
   failed: number
-  ignored_columns: string[]
+  extra_columns?: string[]
   errors: LeadImportSummary['errors']
   duplicates: LeadImportSummary['duplicates']
 }
@@ -70,7 +91,7 @@ interface FunctionResult {
 export function leadImportDetails(s: LeadImportSummary): string[] {
   const lines = s.errors.map((e) => `Row ${e.row}${e.name ? ` · ${e.name}` : ''}: ${e.message}`)
   lines.push(...s.duplicates.map((d) => `Row ${d.row} · ${d.name}: skipped, ${d.phone} is already in the CRM or earlier in the file`))
-  if (s.ignoredColumns.length > 0) lines.push(`Columns not used: ${s.ignoredColumns.join(', ')}`)
+  if (s.extraColumns.length > 0) lines.push(`Also saved on each lead (under Imported details): ${s.extraColumns.join(', ')}`)
   return lines
 }
 
@@ -116,7 +137,7 @@ export async function importLeadGrid(
     imported: 0,
     skippedDuplicates: 0,
     failed: 0,
-    ignoredColumns: [],
+    extraColumns: [],
     errors: [],
     duplicates: [],
   }
@@ -126,6 +147,7 @@ export async function importLeadGrid(
     summary.skippedDuplicates += r.skipped_duplicates
     summary.failed += r.failed
     summary.errors.push(...r.errors)
+    for (const c of r.extra_columns ?? []) if (!summary.extraColumns.includes(c)) summary.extraColumns.push(c)
     summary.duplicates.push(...r.duplicates)
   }
 
@@ -133,7 +155,6 @@ export async function importLeadGrid(
   // First chunk: the function finds the header row itself.
   const first = await invoke({ rows: grid.slice(0, size), dry_run: dryRun })
   merge(first)
-  summary.ignoredColumns = first.ignored_columns
   const header = grid[first.header_row - 1]
   const dataTotal = grid.length - first.header_row
   onProgress?.(Math.min(size, grid.length) - first.header_row, dataTotal)

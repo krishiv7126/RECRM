@@ -24,6 +24,7 @@ import { sanitizeDigits } from '@/lib/sanitize-number-input'
 import { CP_SOURCE, LEAD_SOURCES, REFERRAL_SOURCE } from '@/lib/leads/cp-source'
 import { ChannelPartnerField, EMPTY_CP, validateChannelPartner, type ChannelPartner } from '@/components/leads/channel-partner-field'
 import { ReferenceField, validateReference, type ReferenceValue } from '@/components/leads/reference-field'
+import { LeadTypeSelect, toLeadType } from '@/components/leads/lead-type'
 import { LEAD_CATEGORIES } from '@/lib/leads/lead-fields'
 import { saveLeadFollowUp, validateFollowUpTime } from '@/lib/leads/lead-follow-up'
 import { toast } from 'sonner'
@@ -43,6 +44,7 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
   const [reference, setReference] = useState<ReferenceValue>({ name: '', phone: '' })
   const [requirement, setRequirement] = useState('')
   const [category, setCategory] = useState('')
+  const [leadType, setLeadType] = useState('')
   const [city, setCity] = useState('')
   const [notes, setNotes] = useState('')
   const [followUpAt, setFollowUpAt] = useState('')
@@ -73,6 +75,7 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
     setReference({ name: '', phone: '' })
     setRequirement('')
     setCategory('')
+    setLeadType('')
     setCity('')
     setNotes('')
     setFollowUpAt('')
@@ -157,11 +160,12 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
         reference_phone: source === REFERRAL_SOURCE ? reference.phone.trim() : null,
         requirement: requirement.trim() || null,
         category: category || null,
+        lead_type: toLeadType(leadType),
         city: city.trim() || null,
         notes: notes.trim() || null,
         ...(scheduleVisit ? { stage: 'site_visit' as const } : {}),
       })
-      .select('id, owner_id')
+      .select('id')
       .single()
 
     if (insertErr) {
@@ -186,8 +190,6 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
     if (followUpAt && inserted?.id) {
       const followUpErr = await saveLeadFollowUp({
         leadId: inserted.id,
-        orgId: me.org_id,
-        ownerId: inserted.owner_id ?? me.id,
         dueAt: followUpAt,
         notes,
       })
@@ -249,23 +251,26 @@ export function CreateLeadDialog({ trigger }: { trigger: React.ReactElement }) {
             </div>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="lead_source" className="text-sm font-medium text-foreground">
-              Source
-            </label>
-            <select
-              id="lead_source"
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-            >
-              <option value="">Select…</option>
-              {LEAD_SOURCES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-2 gap-3">
+            <LeadTypeSelect id="lead_type" value={leadType} onChange={setLeadType} />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="lead_source" className="text-sm font-medium text-foreground">
+                Source
+              </label>
+              <select
+                id="lead_source"
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+              >
+                <option value="">Select…</option>
+                {LEAD_SOURCES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {source === CP_SOURCE && <ChannelPartnerField value={channelPartner} onChange={setChannelPartner} />}

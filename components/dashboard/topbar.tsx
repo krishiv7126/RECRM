@@ -200,7 +200,8 @@ export function DashboardTopbar({ onToggleSidebar }: { onToggleSidebar: () => vo
   function goToResult(result: SearchResult) {
     setShowResults(false)
     setQuery('')
-    router.push(resultTypeRoutes[result.result_type] ?? '/dashboard')
+    // Leads open directly: one with a future follow-up isn't in the Leads list.
+    router.push(result.result_type === 'lead' ? `/leads/${result.id}` : (resultTypeRoutes[result.result_type] ?? '/dashboard'))
   }
 
   return (

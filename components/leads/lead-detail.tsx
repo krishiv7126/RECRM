@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowLeftRight, Check, Loader2, Mail, Phone as PhoneIcon, Repeat, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Check, Loader2, Mail, Phone as PhoneIcon, Repeat, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { WhatsAppChatButton } from '@/components/whatsapp/whatsapp-chat-button'
 import { PageHeader } from '@/components/dashboard/page-header'
@@ -15,20 +15,21 @@ import { Card, CardContent } from '@/components/ui/card'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { createClient } from '@/lib/supabase/client'
 import { autoScoreLead } from '@/lib/leads/auto-score'
-import { deriveTemperature, TEMPERATURE_STYLES } from '@/lib/leads/temperature'
 import { sanitizeDigits } from '@/lib/sanitize-number-input'
-import type { LeadWithOwner } from '@/lib/leads/get-leads-data'
+import type { FollowUpHistoryItem, LeadLostRequest, LeadWithOwner } from '@/lib/leads/get-leads-data'
 import { CP_SOURCE, LEAD_SOURCES, REFERRAL_SOURCE } from '@/lib/leads/cp-source'
 import { ChannelPartnerField, validateChannelPartner, type ChannelPartner } from '@/components/leads/channel-partner-field'
 import { ReferenceField, validateReference, type ReferenceValue } from '@/components/leads/reference-field'
 import { DuplicatePhoneNotice } from '@/components/leads/duplicate-phone-notice'
 import { useDuplicatePhoneCheck } from '@/lib/leads/use-duplicate-phone-check'
 import { TransferLeadDialog } from '@/components/leads/transfer-lead-dialog'
+import { FollowUpHistory } from '@/components/leads/follow-up-history'
+import { LeadTypeBadge, LeadTypeSelect, toLeadType } from '@/components/leads/lead-type'
+import { MarkLostDialog } from '@/components/leads/mark-lost-dialog'
 import { useRole } from '@/lib/role-context'
 import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, SELECTABLE_LEAD_STAGES } from '@/lib/leads/lead-fields'
-import { saveLeadFollowUp, toDatetimeLocal, validateFollowUpTime } from '@/lib/leads/lead-follow-up'
-
-const stages = SELECTABLE_LEAD_STAGES
+import { saveLeadFollowUp, validateFollowUpTime } from '@/lib/leads/lead-follow-up'
+import { fromIstInput, istDayDiff, toIstInput } from '@/lib/ist'
 
 /** Columns kept from an imported sheet that have no lead field of their own. */
 function extraFieldEntries(value: unknown): [string, string][] {
@@ -41,9 +42,13 @@ function extraFieldEntries(value: unknown): [string, string][] {
 export function LeadDetail({
   lead,
   nextFollowUp,
+  history,
+  lostRequests,
 }: {
   lead: LeadWithOwner
   nextFollowUp?: { id: string; due_at: string } | null
+  history: FollowUpHistoryItem[]
+  lostRequests: LeadLostRequest[]
 }) {
   const router = useRouter()
   const [fullName, setFullName] = useState(lead.full_name)
@@ -54,6 +59,7 @@ export function LeadDetail({
   const [budget, setBudget] = useState((lead.budget_max ?? lead.budget_min)?.toString() ?? '')
   const [requirement, setRequirement] = useState(lead.requirement ?? '')
   const [category, setCategory] = useState(lead.category ?? '')
+  const [leadType, setLeadType] = useState<string>(lead.lead_type ?? '')
   const [city, setCity] = useState(lead.city ?? '')
   const [reference, setReference] = useState<ReferenceValue>({ name: lead.reference ?? '', phone: lead.reference_phone ?? '' })
   const [channelPartner, setChannelPartner] = useState<ChannelPartner>({
@@ -62,7 +68,7 @@ export function LeadDetail({
     firm: lead.cp_firm ?? '',
   })
   const [notes, setNotes] = useState(lead.notes ?? '')
-  const savedFollowUpAt = toDatetimeLocal(nextFollowUp?.due_at)
+  const savedFollowUpAt = toIstInput(nextFollowUp?.due_at)
   const [followUpAt, setFollowUpAt] = useState(savedFollowUpAt)
   const extraFields = extraFieldEntries(lead.extra_fields)
 
@@ -70,12 +76,18 @@ export function LeadDetail({
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [converting, setConverting] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [lostOpen, setLostOpen] = useState(false)
   const [liveScore, setLiveScore] = useState(lead.ai_score)
   const { confirm, ConfirmDialog } = useConfirm()
   const role = useRole()
   const canTransfer = role === 'admin' || role === 'super_admin' || role === 'manager'
   const [transferOpen, setTransferOpen] = useState(false)
+  const isOwner = role === 'admin' || role === 'super_admin'
+  const isLost = lead.stage === 'lost'
+  const lostPending = lostRequests.find((r) => r.status === 'pending')
+  const lostApproved = lostRequests.find((r) => r.status === 'approved')
+  // Lost isn't picked here (see Mark as LOST), but a lost lead has to show it.
+  const stages = isLost ? [...SELECTABLE_LEAD_STAGES, 'lost' as const] : SELECTABLE_LEAD_STAGES
   // Only re-check when the number is actually being changed.
   const phoneChanged = phone.trim() !== (lead.phone ?? '')
   const { checking: checkingPhone, match: duplicateMatch } = useDuplicatePhoneCheck(phoneChanged ? phone : '', lead.id)
@@ -128,11 +140,13 @@ export function LeadDetail({
         phone: phone.trim() || null,
         email: email.trim() || null,
         source: source || null,
-        stage,
+        // Only when changed, so an old open tab can't undo someone else's move.
+        ...(stage !== lead.stage ? { stage } : {}),
         budget_min: budget ? Number(budget) : null,
         budget_max: budget ? Number(budget) : null,
         requirement: requirement.trim() || null,
         category: category || null,
+        lead_type: toLeadType(leadType),
         city: city.trim() || null,
         reference: reference.name.trim() || null,
         reference_phone: reference.phone.trim() || null,
@@ -152,10 +166,7 @@ export function LeadDetail({
     if (followUpChanged) {
       followUpErr = await saveLeadFollowUp({
         leadId: lead.id,
-        orgId: lead.org_id,
-        ownerId: lead.owner_id,
         dueAt: followUpAt,
-        existingId: nextFollowUp?.id,
         notes,
       })
     }
@@ -167,7 +178,13 @@ export function LeadDetail({
       return
     }
     setSaved(true)
-    toast.success(followUpChanged ? 'Lead updated and follow-up set' : 'Lead updated')
+    toast.success(
+      !followUpChanged
+        ? 'Lead updated'
+        : istDayDiff(fromIstInput(followUpAt)) > 0
+          ? 'Lead updated and moved to Upcoming follow-ups'
+          : 'Lead updated and follow-up set for today',
+    )
     router.refresh()
     setTimeout(() => setSaved(false), 2000)
   }
@@ -192,27 +209,6 @@ export function LeadDetail({
     router.push('/customers')
   }
 
-  async function handleDelete() {
-    const ok = await confirm({
-      title: 'Delete lead?',
-      description: `Are you sure you want to delete ${lead.full_name}? This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    })
-    if (!ok) return
-    setDeleting(true)
-    const supabase = createClient()
-    const { error: deleteErr } = await supabase.from('leads').delete().eq('id', lead.id)
-    setDeleting(false)
-    if (deleteErr) {
-      setError(deleteErr.message)
-      toast.error(deleteErr.message)
-      return
-    }
-    toast.success(`${lead.full_name} deleted`)
-    router.push('/leads')
-  }
-
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -233,16 +229,35 @@ export function LeadDetail({
                 Transfer
               </Button>
             )}
+            {isLost && <Badge variant="outline" className="border-0 bg-destructive/10 text-destructive">Lost</Badge>}
+            <LeadTypeBadge type={lead.lead_type} />
             {liveScore !== null && <Badge className="bg-primary/15 text-primary">AI Score {liveScore}</Badge>}
-            {deriveTemperature(liveScore) && (
-              <Badge variant="outline" className={`capitalize ${TEMPERATURE_STYLES[deriveTemperature(liveScore)!]}`}>
-                {deriveTemperature(liveScore) === 'hot' ? '🔥 ' : ''}
-                {deriveTemperature(liveScore)}
-              </Badge>
-            )}
           </div>
         </div>
       </div>
+
+      {(lostPending || isLost) && (
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px] text-foreground">
+          {isLost ? (
+            'This lead is in Lost.'
+          ) : (
+            <>
+              {lostPending?.requester?.full_name ?? 'A team member'} asked to mark this lead as lost. It stays active until the owner decides.
+              {isOwner && (
+                <>
+                  {' '}
+                  <Link href="/approvals" className="font-medium underline">
+                    Review in Approvals
+                  </Link>
+                </>
+              )}
+            </>
+          )}
+          {(isLost ? lostApproved?.reason : lostPending?.reason) && (
+            <span className="block text-muted-foreground">Reason: {isLost ? lostApproved?.reason : lostPending?.reason}</span>
+          )}
+        </div>
+      )}
 
       <Card className="rounded-2xl border-border shadow-sm">
         <CardContent className="flex flex-col gap-4 p-5">
@@ -309,6 +324,8 @@ export function LeadDetail({
               <select
                 value={stage}
                 onChange={(e) => setStage(e.target.value as typeof stage)}
+                disabled={isLost && !isOwner}
+                title={isLost && !isOwner ? 'Only the owner can reopen a lost lead' : undefined}
                 className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm capitalize outline-none dark:bg-input/30"
               >
                 {stages.map((s) => (
@@ -318,6 +335,7 @@ export function LeadDetail({
                 ))}
               </select>
             </div>
+            <LeadTypeSelect id="lead_type_edit" value={leadType} onChange={setLeadType} />
             <div className="flex flex-col gap-1.5">
               <label className="text-sm font-medium text-foreground">Budget (₹)</label>
               <Input
@@ -368,6 +386,7 @@ export function LeadDetail({
               id="lead_follow_up_at"
               type="datetime-local"
               value={followUpAt}
+              disabled={isLost}
               onChange={(e) => setFollowUpAt(e.target.value)}
             />
             <p className="text-[12px] text-muted-foreground">
@@ -400,19 +419,29 @@ export function LeadDetail({
               {saved ? 'Saved' : 'Save changes'}
             </Button>
             <div className="flex items-center gap-2">
-              <Button variant="outline" disabled={converting} onClick={handleConvert}>
-                {converting ? <Loader2 className="animate-spin" /> : <Repeat data-icon="inline-start" />}
-                Convert to Member
-              </Button>
-              <Button variant="destructive" disabled={deleting} onClick={handleDelete}>
-                {deleting ? <Loader2 className="animate-spin" /> : <Trash2 data-icon="inline-start" />}
-                Delete
-              </Button>
+              {!isLost && (
+                <Button variant="outline" disabled={converting} onClick={handleConvert}>
+                  {converting ? <Loader2 className="animate-spin" /> : <Repeat data-icon="inline-start" />}
+                  Convert to Member
+                </Button>
+              )}
+              {!isLost && !lead.converted_customer_id && (
+                <Button variant="destructive" disabled={!!lostPending && !isOwner} onClick={() => setLostOpen(true)}>
+                  <XCircle data-icon="inline-start" />
+                  {lostPending && !isOwner ? 'Waiting for owner' : 'Mark as LOST'}
+                </Button>
+              )}
             </div>
           </div>
         </CardContent>
       </Card>
       <ConfirmDialog />
+      <FollowUpHistory items={history} />
+      <MarkLostDialog
+        lead={lostOpen ? lead : null}
+        onOpenChange={setLostOpen}
+        onMarked={(result) => result === 'lost' && setStage('lost')}
+      />
       <TransferLeadDialog open={transferOpen} onOpenChange={setTransferOpen} lead={lead} />
     </div>
   )

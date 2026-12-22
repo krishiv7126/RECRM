@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { fromIstInput, istAt, toIstInput } from '@/lib/ist'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 
@@ -25,27 +26,15 @@ interface HistoryRow {
   by: { full_name: string } | null
 }
 
-function toDatetimeLocal(d: Date) {
-  const pad = (n: number) => n.toString().padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-function atTime(daysFromNow: number, hour: number) {
-  const d = new Date()
-  d.setDate(d.getDate() + daysFromNow)
-  d.setHours(hour, 0, 0, 0)
-  return d
-}
-
 // Quick picks; "later today" is an hour from now rounded up to the next half hour.
 function presets() {
   const inAnHour = new Date(Date.now() + 60 * 60 * 1000)
   inAnHour.setMinutes(inAnHour.getMinutes() <= 30 ? 30 : 60, 0, 0)
   return [
     { label: 'In 1 hour', date: inAnHour },
-    { label: 'Tomorrow 10 AM', date: atTime(1, 10) },
-    { label: 'In 2 days', date: atTime(2, 10) },
-    { label: 'Next week', date: atTime(7, 10) },
+    { label: 'Tomorrow 10 AM', date: istAt(1, 10) },
+    { label: 'In 2 days', date: istAt(2, 10) },
+    { label: 'Next week', date: istAt(7, 10) },
   ]
 }
 
@@ -78,7 +67,7 @@ export function RescheduleDialog({
 
   useEffect(() => {
     if (!followUp) return
-    setDueAt(toDatetimeLocal(atTime(1, 10)))
+    setDueAt(toIstInput(istAt(1, 10)))
     setReason('')
     setHistory([])
     if (followUp.reschedule_count === 0) return
@@ -99,7 +88,7 @@ export function RescheduleDialog({
 
   async function handleSave() {
     if (!followUp || !dueAt) return
-    const next = new Date(dueAt)
+    const next = fromIstInput(dueAt)
     if (Number.isNaN(next.getTime())) {
       toast.error('Pick a valid date and time.')
       return
@@ -124,7 +113,7 @@ export function RescheduleDialog({
     onOpenChange(false)
   }
 
-  const selected = dueAt ? new Date(dueAt).getTime() : 0
+  const selected = dueAt ? fromIstInput(dueAt).getTime() : 0
 
   return (
     <Dialog open={!!followUp} onOpenChange={onOpenChange}>
@@ -143,7 +132,7 @@ export function RescheduleDialog({
               <button
                 key={p.label}
                 type="button"
-                onClick={() => setDueAt(toDatetimeLocal(p.date))}
+                onClick={() => setDueAt(toIstInput(p.date))}
                 className={cn(
                   'rounded-lg border border-border px-3 py-2 text-left text-[13px] transition-colors hover:bg-muted/60',
                   Math.abs(selected - p.date.getTime()) < 60_000 && 'border-primary bg-primary/5',

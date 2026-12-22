@@ -29,16 +29,21 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { FollowUpDialog } from '@/components/follow-ups/follow-up-dialog'
+import { LogFollowUpForm } from '@/components/follow-ups/log-follow-up-form'
 import { RescheduleDialog } from '@/components/follow-ups/reschedule-dialog'
+import { LeadTypeBadge } from '@/components/leads/lead-type'
 import { CelebrationBurst } from '@/components/ui/celebration-burst'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { createClient } from '@/lib/supabase/client'
+import { compareInSection, followUpSection, type FollowUpSection } from '@/lib/follow-ups/sections'
+import { formatDueLabel, istDayDiff } from '@/lib/ist'
 import { cn } from '@/lib/utils'
 import type { Database } from '@/lib/supabase/types'
 import type { FollowUpWithRelations } from '@/lib/follow-ups/get-follow-ups-data'
 
 type FollowUpType = Database['public']['Enums']['follow_up_type']
 type FollowUpStatus = Database['public']['Enums']['follow_up_status']
+type FollowUpRow = Database['public']['Tables']['follow_ups']['Row']
 
 function getInitials(name: string) {
   return name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
@@ -64,22 +69,9 @@ const statusStyles: Record<FollowUpStatus, string> = {
 }
 
 const statusLabels: Record<FollowUpStatus, string> = {
-  pending: 'Pending',
+  pending: 'Open',
   done: 'Complete',
   missed: 'Missed',
-}
-
-function formatDueLabel(iso: string) {
-  const d = new Date(iso)
-  const now = new Date()
-  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate())
-  const diffDays = Math.round((startOfDay(d).getTime() - startOfDay(now).getTime()) / 86400000)
-  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
-  if (diffDays === 0) return `Today, ${time}`
-  if (diffDays === 1) return `Tomorrow, ${time}`
-  if (diffDays === -1) return `Yesterday, ${time}`
-  if (diffDays > 1 && diffDays < 7) return `${d.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' })}, ${time}`
-  return `${d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}, ${time}`
 }
 
 function linkedRecordLabel(fu: FollowUpWithRelations) {
@@ -89,15 +81,16 @@ function linkedRecordLabel(fu: FollowUpWithRelations) {
   return '—'
 }
 
-type FilterTab = 'all' | 'today' | 'pending' | 'overdue' | 'done'
+type FilterTab = FollowUpSection | 'done'
 
-function isToday(iso: string) {
-  const d = new Date(iso)
-  const now = new Date()
-  return (
-    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
-  )
+const EMPTY_LABELS: Record<FilterTab, string> = {
+  today: 'Nothing due today.',
+  upcoming: 'No upcoming follow-ups.',
+  pending: 'Nothing overdue.',
+  done: 'Nothing completed today yet.',
 }
+
+const TAB_KEYS: FilterTab[] = ['today', 'upcoming', 'pending', 'done']
 
 export function FollowUpsList({
   initialFollowUps,
@@ -114,13 +107,11 @@ export function FollowUpsList({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const initialTab = searchParams.get('tab')
+  // Older links use ?tab=overdue for what is now Pending.
+  const tabParam = searchParams.get('tab') === 'overdue' ? 'pending' : searchParams.get('tab')
   const [followUps, setFollowUps] = useState(initialFollowUps)
-  const [activeTab, setActiveTab] = useState<FilterTab>(
-    initialTab === 'today' || initialTab === 'pending' || initialTab === 'overdue' || initialTab === 'done'
-      ? initialTab
-      : 'all',
-  )
+  const [activeTab, setActiveTab] = useState<FilterTab>(TAB_KEYS.find((k) => k === tabParam) ?? 'today')
+  const [loggingId, setLoggingId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [showFilter, setShowFilter] = useState(false)
   const [typeFilter, setTypeFilter] = useState('')
@@ -159,59 +150,53 @@ export function FollowUpsList({
     }
   }, [router])
 
-  useEffect(() => {
-    setFollowUps(initialFollowUps)
-  }, [initialFollowUps])
-
-  const counts = useMemo(() => {
-    const now = Date.now()
-    return {
-      all: followUps.length,
-      today: followUps.filter((f) => f.status !== 'done' && isToday(f.due_at)).length,
-      pending: followUps.filter((f) => f.status === 'pending').length,
-      overdue: followUps.filter((f) => f.status !== 'done' && new Date(f.due_at).getTime() < now).length,
-      // Complete tab is a daily log, not lifetime history — only today's completions count.
-      done: followUps.filter((f) => f.status === 'done' && f.completed_at && isToday(f.completed_at)).length,
-    }
-  }, [followUps])
-
   const types = useMemo(() => Array.from(new Set(followUps.map((f) => f.type))), [followUps])
 
-  const filteredFollowUps = useMemo(() => {
-    const now = Date.now()
-    return followUps.filter((f) => {
-      const overdue = f.status !== 'done' && new Date(f.due_at).getTime() < now
-      const matchesTab =
-        activeTab === 'all' ||
-        (activeTab === 'today' && f.status !== 'done' && isToday(f.due_at)) ||
-        (activeTab === 'pending' && f.status === 'pending') ||
-        (activeTab === 'overdue' && overdue) ||
-        (activeTab === 'done' && f.status === 'done' && !!f.completed_at && isToday(f.completed_at))
-
-      const q = query.trim().toLowerCase()
-      const matchesQuery =
-        q.length === 0 ||
-        linkedRecordLabel(f).toLowerCase().includes(q) ||
-        (f.notes ?? '').toLowerCase().includes(q)
-
-      const matchesType = !typeFilter || f.type === typeFilter
-      const matchesOwner = !ownerFilter || f.owner_id === ownerFilter
-
-      return matchesTab && matchesQuery && matchesType && matchesOwner
-    })
-  }, [followUps, activeTab, query, typeFilter, ownerFilter])
+  // Every open follow-up falls in exactly one section, by its India date.
+  const sections = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const matching = followUps.filter(
+      (f) =>
+        (q.length === 0 ||
+          linkedRecordLabel(f).toLowerCase().includes(q) ||
+          (f.lead?.phone ?? '').includes(q) ||
+          (f.notes ?? '').toLowerCase().includes(q)) &&
+        (!typeFilter || f.type === typeFilter) &&
+        (!ownerFilter || f.owner_id === ownerFilter),
+    )
+    const pick = (section: FollowUpSection) =>
+      matching.filter((f) => followUpSection(f) === section).sort(compareInSection(section))
+    return {
+      today: pick('today'),
+      upcoming: pick('upcoming'),
+      pending: pick('pending'),
+      // A daily log, not lifetime history (that's on each lead).
+      done: matching.filter((f) => f.status === 'done' && f.completed_at && istDayDiff(f.completed_at) === 0),
+    }
+  }, [followUps, query, typeFilter, ownerFilter])
 
   const tabs: { key: FilterTab; label: string; count: number }[] = [
-    { key: 'all', label: 'All', count: counts.all },
-    { key: 'today', label: 'Today', count: counts.today },
-    { key: 'pending', label: 'Pending', count: counts.pending },
-    { key: 'overdue', label: 'Overdue', count: counts.overdue },
-    { key: 'done', label: 'Complete', count: counts.done },
+    { key: 'today', label: 'Today', count: sections.today.length },
+    { key: 'upcoming', label: 'Upcoming', count: sections.upcoming.length },
+    { key: 'pending', label: 'Pending', count: sections.pending.length },
+    { key: 'done', label: 'Completed today', count: sections.done.length },
   ]
+  const visibleFollowUps = sections[activeTab]
+
+  function handleLogged(current: FollowUpWithRelations, next: FollowUpRow) {
+    const completed = { ...current, status: 'done' as FollowUpStatus, completed_at: new Date().toISOString() }
+    setFollowUps((prev) => [
+      ...prev.filter((f) => f.id !== current.id && f.id !== next.id),
+      completed,
+      { ...(prev.find((f) => f.id === next.id) ?? current), ...next },
+    ])
+    setLoggingId(null)
+    router.refresh()
+  }
 
   async function handleMarkDone(followUp: FollowUpWithRelations) {
     const prev = followUps
-    setFollowUps((p) => p.map((f) => (f.id === followUp.id ? { ...f, status: 'done' as FollowUpStatus } : f)))
+    setFollowUps((p) => p.map((f) => (f.id === followUp.id ? { ...f, status: 'done' as FollowUpStatus, completed_at: new Date().toISOString() } : f)))
     const supabase = createClient()
     const { error } = await supabase
       .from('follow_ups')
@@ -257,7 +242,7 @@ export function FollowUpsList({
         <PageHeader
           crumbs={[{ label: 'Sales' }, { label: 'Pipeline' }, { label: 'Follow-ups' }]}
           title="Follow-ups"
-          description={`${counts.pending} pending · ${counts.overdue} overdue`}
+          description={`${sections.today.length} today · ${sections.upcoming.length} upcoming · ${sections.pending.length} pending`}
         />
         <div className="flex shrink-0 items-center gap-2">
           <FollowUpDialog
@@ -388,9 +373,10 @@ export function FollowUpsList({
       </div>
 
       <div className="flex flex-col gap-2">
-        {filteredFollowUps.map((followUp) => {
+        {visibleFollowUps.map((followUp) => {
           const TypeIcon = typeConfig[followUp.type].icon
           const isOverdue = followUp.status !== 'done' && new Date(followUp.due_at).getTime() < Date.now()
+          const canLog = activeTab === 'today' || activeTab === 'pending'
           const hasRecord = !!(followUp.lead_id || followUp.customer_id || followUp.deal_id)
           return (
             <div
@@ -407,7 +393,10 @@ export function FollowUpsList({
               </div>
 
               <div className="flex min-w-[140px] flex-1 basis-40 flex-col gap-0.5">
-                <span className="truncate font-medium text-foreground">{linkedRecordLabel(followUp)}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-medium text-foreground">{linkedRecordLabel(followUp)}</span>
+                  {followUp.lead?.lead_type && <LeadTypeBadge type={followUp.lead.lead_type} />}
+                </span>
                 <span className="truncate text-[12px] text-muted-foreground">{followUp.notes ?? '—'}</span>
               </div>
 
@@ -441,6 +430,16 @@ export function FollowUpsList({
 
               <div className="relative ml-auto flex shrink-0 items-center gap-1">
                 <CelebrationBurst show={celebratingId === followUp.id} />
+                {canLog && (
+                  <Button
+                    size="sm"
+                    className="text-[12px]"
+                    aria-expanded={loggingId === followUp.id}
+                    onClick={() => setLoggingId((id) => (id === followUp.id ? null : followUp.id))}
+                  >
+                    Add follow-up
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -484,13 +483,21 @@ export function FollowUpsList({
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
+
+              {canLog && loggingId === followUp.id && (
+                <LogFollowUpForm
+                  followUpId={followUp.id}
+                  onCancel={() => setLoggingId(null)}
+                  onSaved={(next) => handleLogged(followUp, next)}
+                />
+              )}
             </div>
           )
         })}
 
-        {filteredFollowUps.length === 0 && (
+        {visibleFollowUps.length === 0 && (
           <div className="rounded-2xl bg-card px-4 py-12 text-center text-muted-foreground ring-1 ring-border">
-            No follow-ups match your filters.
+            {query || typeFilter || ownerFilter ? 'No follow-ups match your filters.' : EMPTY_LABELS[activeTab]}
           </div>
         )}
       </div>

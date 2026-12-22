@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { slugifySource } from '@/lib/dashboard-metrics'
+import { followUpSection } from '@/lib/follow-ups/sections'
 import { deriveTemperature } from '@/lib/leads/temperature'
 
 function startOfDay(d: Date) {
@@ -28,11 +29,11 @@ export async function getDashboardData() {
       supabase
         .from('follow_ups')
         .select(
-          'id, type, status, due_at, lead:leads(id, full_name), customer:customers(id, full_name), owner:platform_users!follow_ups_owner_id_fkey(full_name)',
+          'id, type, status, due_at, lead:leads(id, full_name, stage), customer:customers(id, full_name), owner:platform_users!follow_ups_owner_id_fkey(full_name)',
         )
         .neq('status', 'done')
         .order('due_at', { ascending: true }),
-      supabase.from('follow_ups').select('status, due_at, owner:platform_users!follow_ups_owner_id_fkey(full_name)'),
+      supabase.from('follow_ups').select('status, due_at, lead:leads(stage), owner:platform_users!follow_ups_owner_id_fkey(full_name)'),
     ])
 
   const allLeads = leads ?? []
@@ -93,16 +94,14 @@ export async function getDashboardData() {
   // capped so the cards stay glanceable; "View all" links go to the full,
   // filterable page. This same query is org-wide for admin (via RLS) and
   // self-scoped for individual contributors, so one component serves both.
-  const allFollowUps = followUps ?? []
+  // Follow-ups of lost leads are history, not work. Same sections as the
+  // Follow-ups page (Overdue = its Pending section).
+  const allFollowUps = (followUps ?? []).filter((f) => f.lead?.stage !== 'lost')
   const overdueFollowUps = allFollowUps
-    .filter((f) => new Date(f.due_at).getTime() < now.getTime())
+    .filter((f) => followUpSection(f) === 'pending')
+    .reverse()
     .slice(0, 8)
-  const dueTodayFollowUps = allFollowUps
-    .filter((f) => {
-      const d = new Date(f.due_at).getTime()
-      return d >= today.getTime() && d < today.getTime() + 86400000
-    })
-    .slice(0, 8)
+  const dueTodayFollowUps = allFollowUps.filter((f) => followUpSection(f) === 'today').slice(0, 8)
 
   const hotLeadsToContact = allLeads
     .filter((l) => deriveTemperature(l.ai_score) === 'hot' && ['new', 'contacted', 'qualified'].includes(l.stage))
@@ -118,10 +117,11 @@ export async function getDashboardData() {
   // dashboard's stacked bar chart.
   const ownerFollowUps = new Map<string, { owner: string; overdue: number; pending: number; done: number }>()
   for (const f of allFollowUpRows ?? []) {
+    if (f.status !== 'done' && f.lead?.stage === 'lost') continue
     const owner = f.owner?.full_name ?? 'Unassigned'
     const row = ownerFollowUps.get(owner) ?? { owner, overdue: 0, pending: 0, done: 0 }
     if (f.status === 'done') row.done++
-    else if (f.status === 'missed' || new Date(f.due_at).getTime() < now.getTime()) row.overdue++
+    else if (followUpSection(f) === 'pending') row.overdue++
     else row.pending++
     ownerFollowUps.set(owner, row)
   }

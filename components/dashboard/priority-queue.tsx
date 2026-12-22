@@ -1,22 +1,11 @@
 import Link from 'next/link'
 import { AlertTriangle, Clock, Flame, Sparkles } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
+import { formatDueLabel } from '@/lib/ist'
 import type { LucideIcon } from 'lucide-react'
 import type { getDashboardData } from '@/lib/dashboard/get-dashboard-data'
 
 type PriorityQueue = Awaited<ReturnType<typeof getDashboardData>>['priorityQueue']
-
-function formatDueLabel(iso: string) {
-  const d = new Date(iso)
-  const now = new Date()
-  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate())
-  const diffDays = Math.round((startOfDay(d).getTime() - startOfDay(now).getTime()) / 86400000)
-  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
-  if (diffDays === 0) return `Today, ${time}`
-  if (diffDays === -1) return `Yesterday, ${time}`
-  if (diffDays < -1) return `${d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}, ${time}`
-  return time
-}
 
 function linkedName(item: { lead: { full_name: string } | null; customer: { full_name: string } | null }) {
   return item.lead?.full_name ?? item.customer?.full_name ?? '—'
@@ -90,7 +79,7 @@ export function PriorityQueue({ data }: { data: PriorityQueue }) {
           title="Overdue"
           icon={AlertTriangle}
           accent="text-destructive"
-          href="/follow-ups?tab=overdue"
+          href="/follow-ups?tab=pending"
           count={data.overdueFollowUps.length}
           emptyLabel="Nothing overdue."
         >
@@ -109,7 +98,7 @@ export function PriorityQueue({ data }: { data: PriorityQueue }) {
           title="Due Today"
           icon={Clock}
           accent="text-primary"
-          href="/follow-ups"
+          href="/follow-ups?tab=today"
           count={data.dueTodayFollowUps.length}
           emptyLabel="Nothing due today."
         >

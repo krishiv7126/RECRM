@@ -37,7 +37,7 @@ function enumOpts(values: string[]) {
 
 export const fieldsByEntity: Record<Entity, FieldDef[]> = {
   leads: [
-    { value: 'stage', label: 'Stage', type: 'enum', options: enumOpts(leadStages) },
+    { value: 'stage', label: 'Stage', type: 'enum', options: enumOpts(leadStages).map((o) => (o.value === 'lost' ? { ...o, label: 'Lost' } : o)) },
     { value: 'source', label: 'Source', type: 'text' },
     { value: 'ai_score', label: 'AI score', type: 'number' },
     { value: 'budget_max', label: 'Budget', type: 'number' },

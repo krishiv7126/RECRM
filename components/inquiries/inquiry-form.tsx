@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { DuplicatePhoneNotice } from '@/components/leads/duplicate-phone-notice'
 import { ReferenceField, validateReference, type ReferenceValue } from '@/components/leads/reference-field'
+import { LeadTypeSelect, toLeadType } from '@/components/leads/lead-type'
 import { createClient } from '@/lib/supabase/client'
 import { autoScoreLead } from '@/lib/leads/auto-score'
 import { useDuplicatePhoneCheck } from '@/lib/leads/use-duplicate-phone-check'
@@ -24,6 +25,7 @@ export function InquiryForm() {
   const [email, setEmail] = useState('')
   const [city, setCity] = useState('')
   const [budget, setBudget] = useState('')
+  const [leadType, setLeadType] = useState('')
   const [reference, setReference] = useState<ReferenceValue>({ name: '', phone: '' })
   const [requirement, setRequirement] = useState('')
   const [notes, setNotes] = useState('')
@@ -40,6 +42,7 @@ export function InquiryForm() {
     setEmail('')
     setCity('')
     setBudget('')
+    setLeadType('')
     setReference({ name: '', phone: '' })
     setRequirement('')
     setNotes('')
@@ -102,6 +105,7 @@ export function InquiryForm() {
         requirement: requirement.trim() || null,
         notes: notes.trim() || null,
         source: INQUIRY_SOURCE,
+        lead_type: toLeadType(leadType),
       })
       .select('id')
       .single()
@@ -191,6 +195,7 @@ export function InquiryForm() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <ReferenceField value={reference} onChange={setReference} />
+              <LeadTypeSelect id="inq_type" value={leadType} onChange={setLeadType} />
             </div>
 
             <div className="flex flex-col gap-1.5">

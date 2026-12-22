@@ -1,19 +1,11 @@
 'use client'
 
+import { fromIstInput } from '@/lib/ist'
 import { createClient } from '@/lib/supabase/client'
 
-/** ISO time → the "YYYY-MM-DDTHH:mm" value a datetime-local input expects, in local time. */
-export function toDatetimeLocal(iso: string | null | undefined) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => n.toString().padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-/** Error message for a follow-up time picked in a form, or null when it's usable. */
+/** Error message for a follow-up time picked in a form (India time), or null when it's usable. */
 export function validateFollowUpTime(value: string): string | null {
-  const d = new Date(value)
+  const d = fromIstInput(value)
   if (Number.isNaN(d.getTime())) return 'Pick a valid follow-up date and time.'
   if (d.getTime() < Date.now() - 60_000) return 'Pick a follow-up date and time in the future.'
   return null
@@ -28,47 +20,19 @@ export function validateFollowUpTime(value: string): string | null {
  */
 export async function saveLeadFollowUp({
   leadId,
-  orgId,
-  ownerId,
   dueAt,
-  existingId,
   notes,
 }: {
   leadId: string
-  orgId: string
-  ownerId: string | null
-  /** datetime-local value */
+  /** datetime-local value, India time */
   dueAt: string
-  existingId?: string | null
+  /** Only used when a new follow-up is created. */
   notes?: string | null
 }): Promise<string | null> {
-  const supabase = createClient()
-  const due = new Date(dueAt).toISOString()
-
-  if (existingId) {
-    const { error } = await supabase.rpc('reschedule_follow_up', { p_follow_up_id: existingId, p_due_at: due })
-    return error?.message ?? null
-  }
-
-  const insert = (owner: string) =>
-    supabase.from('follow_ups').insert({
-      org_id: orgId,
-      owner_id: owner,
-      lead_id: leadId,
-      due_at: due,
-      type: 'call',
-      notes: notes?.trim() || null,
-    })
-
-  const { data: me } = await supabase.rpc('fn_current_platform_user_id')
-  const myId = (me as string | null) ?? null
-  const first = ownerId ?? myId
-  if (!first) return 'Could not work out who the follow-up is for.'
-  const { error } = await insert(first)
-  if (!error) return null
-  if (myId && first !== myId) {
-    const retry = await insert(myId)
-    return retry.error?.message ?? null
-  }
-  return error.message
+  const { error } = await createClient().rpc('set_lead_next_follow_up', {
+    p_lead_id: leadId,
+    p_due_at: fromIstInput(dueAt).toISOString(),
+    p_notes: notes?.trim() || undefined,
+  })
+  return error?.message ?? null
 }

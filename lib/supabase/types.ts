@@ -832,6 +832,88 @@ export type Database = {
           },
         ]
       }
+      follow_up_entries: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          customer_id: string | null
+          deal_id: string | null
+          follow_up_id: string | null
+          id: string
+          lead_id: string | null
+          next_due_at: string | null
+          notes: string
+          org_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          customer_id?: string | null
+          deal_id?: string | null
+          follow_up_id?: string | null
+          id?: string
+          lead_id?: string | null
+          next_due_at?: string | null
+          notes: string
+          org_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          customer_id?: string | null
+          deal_id?: string | null
+          follow_up_id?: string | null
+          id?: string
+          lead_id?: string | null
+          next_due_at?: string | null
+          notes?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "follow_up_entries_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "platform_users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "follow_up_entries_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "follow_up_entries_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "follow_up_entries_follow_up_id_fkey"
+            columns: ["follow_up_id"]
+            isOneToOne: false
+            referencedRelation: "follow_ups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "follow_up_entries_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "follow_up_entries_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       follow_up_reschedules: {
         Row: {
           created_at: string
@@ -1042,6 +1124,74 @@ export type Database = {
           },
         ]
       }
+      lead_lost_requests: {
+        Row: {
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          id: string
+          lead_id: string
+          org_id: string
+          previous_stage: Database["public"]["Enums"]["lead_stage"]
+          reason: string | null
+          requested_by: string | null
+          status: string
+        }
+        Insert: {
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          id?: string
+          lead_id: string
+          org_id: string
+          previous_stage: Database["public"]["Enums"]["lead_stage"]
+          reason?: string | null
+          requested_by?: string | null
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          id?: string
+          lead_id?: string
+          org_id?: string
+          previous_stage?: Database["public"]["Enums"]["lead_stage"]
+          reason?: string | null
+          requested_by?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lead_lost_requests_decided_by_fkey"
+            columns: ["decided_by"]
+            isOneToOne: false
+            referencedRelation: "platform_users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lead_lost_requests_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lead_lost_requests_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lead_lost_requests_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "platform_users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       leads: {
         Row: {
           ai_score: number | null
@@ -1060,6 +1210,7 @@ export type Database = {
           id: string
           interested_property_id: string | null
           is_archived: boolean
+          lead_type: Database["public"]["Enums"]["lead_temperature"] | null
           notes: string | null
           org_id: string
           owner_id: string | null
@@ -1090,6 +1241,7 @@ export type Database = {
           id?: string
           interested_property_id?: string | null
           is_archived?: boolean
+          lead_type?: Database["public"]["Enums"]["lead_temperature"] | null
           notes?: string | null
           org_id: string
           owner_id?: string | null
@@ -1120,6 +1272,7 @@ export type Database = {
           id?: string
           interested_property_id?: string | null
           is_archived?: boolean
+          lead_type?: Database["public"]["Enums"]["lead_temperature"] | null
           notes?: string | null
           org_id?: string
           owner_id?: string | null
@@ -2656,8 +2809,72 @@ export type Database = {
         Returns: undefined
       }
       phone_key: { Args: { p: string }; Returns: string }
+      decide_lead_lost_request: {
+        Args: { p_decision: string; p_request_id: string }
+        Returns: undefined
+      }
+      log_follow_up: {
+        Args: { p_follow_up_id: string; p_next_due_at: string; p_notes: string }
+        Returns: {
+          completed_at: string | null
+          created_at: string
+          customer_id: string | null
+          deal_id: string | null
+          due_at: string
+          id: string
+          lead_id: string | null
+          notes: string | null
+          org_id: string
+          owner_id: string
+          reschedule_count: number
+          status: Database["public"]["Enums"]["follow_up_status"]
+          type: Database["public"]["Enums"]["follow_up_type"]
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "follow_ups"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      mark_lead_lost: {
+        Args: { p_lead_id: string; p_reason?: string }
+        Returns: string
+      }
       reschedule_follow_up: {
         Args: { p_due_at: string; p_follow_up_id: string; p_reason?: string }
+        Returns: {
+          completed_at: string | null
+          created_at: string
+          customer_id: string | null
+          deal_id: string | null
+          due_at: string
+          id: string
+          lead_id: string | null
+          notes: string | null
+          org_id: string
+          owner_id: string
+          reschedule_count: number
+          status: Database["public"]["Enums"]["follow_up_status"]
+          type: Database["public"]["Enums"]["follow_up_type"]
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "follow_ups"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      set_lead_next_follow_up: {
+        Args: {
+          p_due_at: string
+          p_lead_id: string
+          p_notes?: string
+          p_owner_id?: string
+          p_type?: Database["public"]["Enums"]["follow_up_type"]
+        }
         Returns: {
           completed_at: string | null
           created_at: string

@@ -14,6 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { fromIstInput, istDayDiff, toIstInput } from '@/lib/ist'
 import { createClient } from '@/lib/supabase/client'
 import type { Database } from '@/lib/supabase/types'
 
@@ -32,16 +33,9 @@ const typeLabels: Record<FollowUpType, string> = {
 }
 
 const statusLabels: Record<FollowUpStatus, string> = {
-  pending: 'Pending',
+  pending: 'Open',
   done: 'Done',
   missed: 'Missed',
-}
-
-function toDatetimeLocal(iso: string | null) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  const pad = (n: number) => n.toString().padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 interface EditableFollowUp {
@@ -103,7 +97,7 @@ export function FollowUpDialog({
     setLinkKind(kind)
     setRecordId(followUp?.lead_id ?? followUp?.customer_id ?? followUp?.deal_id ?? '')
     setType(followUp?.type ?? 'call')
-    setDueAt(toDatetimeLocal(followUp?.due_at ?? null) || toDatetimeLocal(new Date().toISOString()))
+    setDueAt(toIstInput(followUp?.due_at ?? null) || toIstInput(new Date().toISOString()))
     setNotes(followUp?.notes ?? '')
     setStatus(followUp?.status ?? 'pending')
     setOwnerId(followUp?.owner_id ?? '')
@@ -128,7 +122,7 @@ export function FollowUpDialog({
     setError(null)
 
     const supabase = createClient()
-    const dueIso = new Date(dueAt).toISOString()
+    const dueIso = fromIstInput(dueAt).toISOString()
     const linkFields = {
       lead_id: linkKind === 'lead' ? recordId || null : null,
       customer_id: linkKind === 'customer' ? recordId || null : null,
@@ -172,6 +166,40 @@ export function FollowUpDialog({
         setError('Could not resolve your organization.')
         setSubmitting(false)
         return
+      }
+
+      // A future date for a lead that still has a follow-up due moves that one,
+      // so the lead leaves Today/Pending instead of being listed twice.
+      if (linkFields.lead_id && istDayDiff(dueIso) > 0) {
+        const { data: openRows } = await supabase
+          .from('follow_ups')
+          .select('due_at, notes')
+          .eq('lead_id', linkFields.lead_id)
+          .neq('status', 'done')
+          .order('due_at', { ascending: true })
+          .limit(1)
+        const due = openRows?.[0]
+        if (due && istDayDiff(due.due_at) <= 0) {
+          const { data: moved, error: moveErr } = await supabase.rpc('set_lead_next_follow_up', {
+            p_lead_id: linkFields.lead_id,
+            p_due_at: dueIso,
+          })
+          const { error: detailErr } = moved
+            ? await supabase
+                .from('follow_ups')
+                .update({ type, notes: [due.notes, notes.trim()].filter(Boolean).join('\n') || null })
+                .eq('id', moved.id)
+            : { error: null }
+          setSubmitting(false)
+          const failed = moveErr ?? detailErr
+          if (failed) {
+            setError(failed.message)
+            return
+          }
+          setOpen(false)
+          router.refresh()
+          return
+        }
       }
 
       const { error: insertErr } = await supabase.from('follow_ups').insert({

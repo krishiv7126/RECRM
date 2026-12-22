@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   Filter,
-  Flame,
   Loader2,
   Mail,
   MoreHorizontal,
@@ -17,7 +16,8 @@ import {
 import { toast } from 'sonner'
 import { WhatsAppChatButton } from '@/components/whatsapp/whatsapp-chat-button'
 import { CP_SOURCE, REFERRAL_SOURCE } from '@/lib/leads/cp-source'
-import { deriveTemperature, TEMPERATURE_STYLES, TEMPERATURE_COLORS } from '@/lib/leads/temperature'
+import { deriveTemperature, TEMPERATURE_COLORS } from '@/lib/leads/temperature'
+import { formatDueLabel, istDayDiff } from '@/lib/ist'
 import { PageHeader } from '@/components/dashboard/page-header'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -38,6 +38,8 @@ import { autoScoreLead } from '@/lib/leads/auto-score'
 import { cn } from '@/lib/utils'
 import { sanitizeDigits } from '@/lib/sanitize-number-input'
 import type { Database } from '@/lib/supabase/types'
+import { LeadTypeBadge } from '@/components/leads/lead-type'
+import { MarkLostDialog } from '@/components/leads/mark-lost-dialog'
 import { TransferLeadDialog } from '@/components/leads/transfer-lead-dialog'
 import { ImportResultBanner, type ImportResult } from '@/components/import/import-result-banner'
 import { readSpreadsheet, SPREADSHEET_ACCEPT } from '@/lib/import/spreadsheet'
@@ -45,7 +47,7 @@ import { importLeadGrid, leadImportDetails, prepareLeadGrid } from '@/lib/leads/
 import { phoneColumnNotes } from '@/lib/import/phone-column'
 import { ImportTemplateButton } from '@/components/import/import-template-button'
 import { useRole } from '@/lib/role-context'
-import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, leadCategoryLabel } from '@/lib/leads/lead-fields'
+import { LEAD_CATEGORIES, LEAD_STAGE_LABELS, LEAD_TYPES, leadCategoryLabel } from '@/lib/leads/lead-fields'
 
 type LeadStage = Database['public']['Enums']['lead_stage']
 const REFRESH_POLL_MS = 15000
@@ -70,7 +72,13 @@ interface LeadRow {
   tags: string[] | null
   owner_id: string | null
   owner: { full_name: string } | null
-  has_pending?: boolean
+  lead_type: string | null
+  converted_customer_id: string | null
+  /** Earliest open follow-up. */
+  next_follow_up_at?: string | null
+  has_visit?: boolean
+  /** Waiting for the owner to approve LOST. */
+  lost_pending?: boolean
 }
 
 function formatCr(amount: number) {
@@ -102,14 +110,15 @@ const stageStyles: Record<LeadStage, string> = {
   archive: 'bg-muted text-muted-foreground',
 }
 
-const temperatureStyles = TEMPERATURE_STYLES
+type FilterTab = 'all' | 'hot' | 'warm' | 'cold' | 'new' | 'pending' | 'won' | 'lost'
 
-type FilterTab = 'all' | 'hot' | 'new' | 'pending' | 'won'
+function isUpcoming(lead: LeadRow) {
+  return !!lead.next_follow_up_at && istDayDiff(lead.next_follow_up_at) > 0
+}
 
-function isToday(dateStr: string) {
-  const d = new Date(dateStr)
-  const now = new Date()
-  return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
+/** Needs action: a follow-up due today or earlier, or a scheduled site visit. */
+function isPending(lead: LeadRow) {
+  return lead.stage !== 'lost' && !isUpcoming(lead) && (!!lead.next_follow_up_at || !!lead.has_visit)
 }
 
 export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
@@ -119,6 +128,8 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
   const role = useRole()
   const canTransfer = role === 'admin' || role === 'super_admin' || role === 'manager'
   const [transferLead, setTransferLead] = useState<LeadRow | null>(null)
+  const isOwner = role === 'admin' || role === 'super_admin'
+  const [lostLead, setLostLead] = useState<LeadRow | null>(null)
   const [query, setQuery] = useState('')
   const [showFilters, setShowFilters] = useState(false)
   const [sourceFilter, setSourceFilter] = useState('')
@@ -126,6 +137,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
   const [budgetMinFilter, setBudgetMinFilter] = useState('')
   const [cityFilter, setCityFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
   const [importing, setImporting] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -190,33 +202,41 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
     }
   }, [leads])
 
+  // Leads with a future follow-up live under Follow-ups → Upcoming until that
+  // day comes, and lost ones under the Lost tab. A search looks at everything.
+  const inList = useMemo(() => leads.filter((l) => l.stage !== 'lost' && !isUpcoming(l)), [leads])
+  const upcomingCount = useMemo(() => leads.filter((l) => l.stage !== 'lost' && isUpcoming(l)).length, [leads])
+  const searching = query.trim().length > 0
+
   const counts = useMemo(
     () => ({
-      all: leads.length,
-      hot: leads.filter((l) => deriveTemperature(l.ai_score) === 'hot').length,
-      new: leads.filter((l) => l.stage === 'new').length,
-      pending: leads.filter((l) => l.has_pending).length,
+      all: inList.length,
+      hot: inList.filter((l) => l.lead_type === 'hot').length,
+      warm: inList.filter((l) => l.lead_type === 'warm').length,
+      cold: inList.filter((l) => l.lead_type === 'cold').length,
+      new: inList.filter((l) => l.stage === 'new').length,
+      pending: inList.filter(isPending).length,
       won: leads.filter((l) => l.stage === 'won').length,
+      lost: leads.filter((l) => l.stage === 'lost').length,
     }),
-    [leads],
+    [leads, inList],
   )
 
-  const newToday = useMemo(() => leads.filter((l) => isToday(l.created_at)).length, [leads])
+  const newToday = useMemo(() => leads.filter((l) => istDayDiff(l.created_at) === 0).length, [leads])
 
   const filteredLeads = useMemo(() => {
-    return leads.filter((lead) => {
+    const base = searching || activeTab === 'lost' || activeTab === 'won' ? leads : inList
+    return base.filter((lead) => {
       const matchesTab =
         activeTab === 'all' ||
-        (activeTab === 'hot' && deriveTemperature(lead.ai_score) === 'hot') ||
-        (activeTab === 'new' && lead.stage === 'new') ||
-        (activeTab === 'pending' && lead.has_pending) ||
-        (activeTab === 'won' && lead.stage === 'won')
+        (activeTab === 'pending' ? isPending(lead) : lead.stage === activeTab || lead.lead_type === activeTab)
 
       const q = query.trim().toLowerCase()
       const matchesQuery =
         q.length === 0 ||
         lead.full_name.toLowerCase().includes(q) ||
         (lead.email ?? '').toLowerCase().includes(q) ||
+        (lead.phone ?? '').toLowerCase().includes(q) ||
         (lead.requirement ?? '').toLowerCase().includes(q)
 
       const matchesSource = !sourceFilter || lead.source === sourceFilter
@@ -224,20 +244,24 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
       const matchesBudget = !budgetMinFilter || (lead.budget_max ?? lead.budget_min ?? 0) >= Number(budgetMinFilter)
       const matchesCity = !cityFilter || lead.city === cityFilter
       const matchesCategory = !categoryFilter || lead.category === categoryFilter
+      const matchesType = !typeFilter || (lead.lead_type ?? 'none') === typeFilter
 
-      return matchesTab && matchesQuery && matchesSource && matchesStage && matchesBudget && matchesCity && matchesCategory
+      return matchesTab && matchesQuery && matchesSource && matchesStage && matchesBudget && matchesCity && matchesCategory && matchesType
     })
-  }, [leads, activeTab, query, sourceFilter, stageFilter, budgetMinFilter, cityFilter, categoryFilter])
+  }, [leads, inList, searching, activeTab, query, sourceFilter, stageFilter, budgetMinFilter, cityFilter, categoryFilter, typeFilter])
 
   const tabs: { key: FilterTab; label: string; count: number }[] = [
     { key: 'all', label: 'All', count: counts.all },
     { key: 'hot', label: 'Hot 🔥', count: counts.hot },
+    { key: 'warm', label: 'Warm', count: counts.warm },
+    { key: 'cold', label: 'Cold', count: counts.cold },
     { key: 'new', label: 'New', count: counts.new },
     { key: 'pending', label: 'Pending', count: counts.pending },
     { key: 'won', label: 'Booked', count: counts.won },
+    { key: 'lost', label: 'Lost', count: counts.lost },
   ]
 
-  const activeFilterCount = [sourceFilter, stageFilter, budgetMinFilter, cityFilter, categoryFilter].filter(Boolean).length
+  const activeFilterCount = [sourceFilter, stageFilter, budgetMinFilter, cityFilter, categoryFilter, typeFilter].filter(Boolean).length
 
   function clearFilters() {
     setSourceFilter('')
@@ -245,24 +269,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
     setBudgetMinFilter('')
     setCityFilter('')
     setCategoryFilter('')
-  }
-
-  async function handleDelete(lead: LeadRow) {
-    const ok = await confirm({
-      title: 'Delete lead?',
-      description: `Are you sure you want to delete ${lead.full_name}? This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    })
-    if (!ok) return
-    const supabase = createClient()
-    const { error } = await supabase.from('leads').delete().eq('id', lead.id)
-    if (error) {
-      toast.error(error.message)
-      return
-    }
-    setLeads((prev) => prev.filter((l) => l.id !== lead.id))
-    toast.success('Lead deleted')
+    setTypeFilter('')
   }
 
   async function handleConvert(lead: LeadRow) {
@@ -349,7 +356,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
         <PageHeader
           crumbs={[{ label: 'Sales' }, { label: 'Pipeline' }, { label: 'Leads' }]}
           title="Leads"
-          description={`${counts.all} total · ${newToday} new today · ${counts.hot} hot leads waiting`}
+          description={`${counts.all} active · ${newToday} new today · ${counts.hot} hot leads waiting`}
         />
         <div className="flex shrink-0 items-center gap-2">
           <ImportTemplateButton template="leads" />
@@ -447,7 +454,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                     className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-[13px] outline-none dark:bg-input/30"
                   >
                     <option value="">All</option>
-                    {Object.entries(stageLabels).filter(([key]) => key !== 'archive').map(([key, label]) => (
+                    {Object.entries(stageLabels).filter(([key]) => key !== 'archive' && key !== 'lost').map(([key, label]) => (
                       <option key={key} value={key}>
                         {label}
                       </option>
@@ -494,6 +501,23 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                     ))}
                   </select>
                 </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="lead_type_filter" className="text-[12px] font-medium text-foreground/80">Lead type</label>
+                  <select
+                    id="lead_type_filter"
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-[13px] outline-none dark:bg-input/30"
+                  >
+                    <option value="">All</option>
+                    {LEAD_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                    <option value="none">No type</option>
+                  </select>
+                </div>
                 <div className="flex justify-between">
                   <Button variant="ghost" size="sm" onClick={clearFilters}>
                     Clear
@@ -508,12 +532,23 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
         </div>
       </div>
 
+      {upcomingCount > 0 && !searching && activeTab !== 'lost' && (
+        <p className="-mt-3 text-[13px] text-muted-foreground">
+          {upcomingCount} lead{upcomingCount === 1 ? ' has' : 's have'} a future follow-up and {upcomingCount === 1 ? 'is' : 'are'} in{' '}
+          <Link href="/follow-ups?tab=upcoming" className="font-medium text-primary hover:underline">
+            Upcoming follow-ups
+          </Link>
+          .
+        </p>
+      )}
+
       <div className="overflow-hidden rounded-2xl bg-card ring-1 ring-border">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1100px] text-left text-[13px]">
             <thead>
               <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="px-4 py-3">Lead</th>
+                <th className="px-4 py-3">Type</th>
                 <th className="px-4 py-3">Segment</th>
                 <th className="px-4 py-3">Budget</th>
                 <th className="px-4 py-3">Source</th>
@@ -542,6 +577,9 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                       </div>
                     </Link>
                   </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <LeadTypeBadge type={lead.lead_type} />
+                  </td>
                   <td className="max-w-[220px] px-4 py-3 text-foreground/80">
                     <span className="line-clamp-2">{lead.requirement ?? '—'}</span>
                     {leadCategoryLabel(lead.category) && (
@@ -567,6 +605,14 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                     <Badge className={cn('rounded-full', stageStyles[lead.stage])} variant="outline">
                       {stageLabels[lead.stage]}
                     </Badge>
+                    {lead.lost_pending && (
+                      <span className="mt-1 block text-[11px] font-medium text-destructive">Lost · waiting for owner</span>
+                    )}
+                    {lead.stage !== 'lost' && lead.next_follow_up_at && (
+                      <span className="mt-1 block text-[11px] text-muted-foreground">
+                        Follow-up {formatDueLabel(lead.next_follow_up_at)}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -579,12 +625,6 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                         </div>
                         <span className="text-[11px] font-semibold text-foreground">{lead.ai_score ?? '—'}</span>
                       </div>
-                      {temp && (
-                        <Badge variant="outline" className={cn('rounded-full', temperatureStyles[temp])}>
-                          {temp === 'hot' && <Flame className="size-3" />}
-                          {temp}
-                        </Badge>
-                      )}
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-foreground/80">{lead.owner?.full_name ?? '—'}</td>
@@ -622,12 +662,22 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem render={<Link href={`/leads/${lead.id}`} />}>View profile</DropdownMenuItem>
                           <DropdownMenuItem render={<Link href={`/leads/${lead.id}`} />}>Edit lead</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => handleConvert(lead)}>Convert to member</DropdownMenuItem>
+                          {lead.stage !== 'lost' && (
+                            <DropdownMenuItem onClick={() => handleConvert(lead)}>Convert to member</DropdownMenuItem>
+                          )}
                           {canTransfer && <DropdownMenuItem onClick={() => setTransferLead(lead)}>Transfer lead</DropdownMenuItem>}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" onClick={() => handleDelete(lead)}>
-                            Delete lead
-                          </DropdownMenuItem>
+                          {lead.stage !== 'lost' && !lead.converted_customer_id && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                disabled={lead.lost_pending && !isOwner}
+                                onClick={() => setLostLead(lead)}
+                              >
+                                {lead.lost_pending && !isOwner ? 'Waiting for owner' : 'Mark as LOST'}
+                              </DropdownMenuItem>
+                            </>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -636,7 +686,7 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
               )})}
               {filteredLeads.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-muted-foreground">
+                  <td colSpan={9} className="px-4 py-12 text-center text-muted-foreground">
                     No leads match your filters.
                   </td>
                 </tr>
@@ -646,6 +696,17 @@ export function LeadsTable({ initialLeads }: { initialLeads: LeadRow[] }) {
         </div>
       </div>
       <ConfirmDialog />
+      <MarkLostDialog
+        lead={lostLead}
+        onOpenChange={(o) => !o && setLostLead(null)}
+        onMarked={(result) =>
+          setLeads((prev) =>
+            prev.map((l) =>
+              l.id !== lostLead?.id ? l : result === 'lost' ? { ...l, stage: 'lost', lost_pending: false } : { ...l, lost_pending: true },
+            ),
+          )
+        }
+      />
       <TransferLeadDialog
         open={!!transferLead}
         onOpenChange={(o) => !o && setTransferLead(null)}

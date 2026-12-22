@@ -34,9 +34,12 @@ const statusStyles: Record<string, string> = {
 export function ApprovalsList({
   initialPending,
   initialDecided,
+  children,
 }: {
   initialPending: ApprovalRow[]
   initialDecided: ApprovalRow[]
+  /** Other kinds of approvals, shown above the login ones. */
+  children?: React.ReactNode
 }) {
   const router = useRouter()
   const [pending, setPending] = useState(initialPending)
@@ -102,11 +105,14 @@ export function ApprovalsList({
     <div className="flex min-h-[calc(100vh-8rem)] flex-col gap-6">
       <PageHeader
         crumbs={[{ label: 'System' }, { label: 'Approvals' }]}
-        title="Login Approvals"
-        description={`${pending.length} pending request${pending.length === 1 ? '' : 's'} from your team.`}
+        title="Approvals"
+        description={`${pending.length} pending login request${pending.length === 1 ? '' : 's'} from your team.`}
       />
 
+      {children}
+
       <div className="flex flex-col gap-3">
+        <h2 className="font-heading text-sm font-bold uppercase tracking-wide text-muted-foreground">Login requests</h2>
         {pending.length === 0 && (
           <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-card px-4 py-12 text-center ring-1 ring-border">
             <ShieldCheck className="size-8 text-muted-foreground/60" />
@@ -171,7 +177,7 @@ export function ApprovalsList({
       {decided.length > 0 && (
         <div className="flex flex-col gap-3">
           <h2 className="font-heading text-sm font-bold uppercase tracking-wide text-muted-foreground">
-            Recent Decisions
+            Recent login decisions
           </h2>
           <div className="overflow-hidden rounded-2xl bg-card ring-1 ring-border">
             <div className="overflow-x-auto">

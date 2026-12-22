@@ -21,6 +21,29 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    id: '2026-12-22',
+    date: '22 Dec 2026',
+    title: 'Lost leads, lead types and a clearer Follow-ups page',
+    items: [
+      {
+        title: '“Mark as LOST” replaces Delete',
+        body: 'When a team member marks a lead as LOST, the owner is asked to approve it, and the lead stays active until then. Lost leads keep their details and history under the Lost tab.',
+      },
+      {
+        title: 'Hot, Warm or Cold',
+        body: 'Pick a type when you add or edit a lead, then filter the Leads list by it. Older leads show “No type” until you set one.',
+      },
+      {
+        title: 'Leads with a future follow-up move to Upcoming',
+        body: 'They leave the Leads list and come back on the follow-up day. You can still find them any time with search.',
+      },
+      {
+        title: 'Follow-ups: Today, Upcoming and Pending',
+        body: 'Pending now means overdue. Use “Add follow-up” in Today or Pending to save your notes and the next date. Notes are kept in the lead’s follow-up history.',
+      },
+    ],
+  },
+  {
     id: '2026-12-16',
     date: '16 Dec 2026',
     title: 'Fuller lead imports and follow-up dates',
